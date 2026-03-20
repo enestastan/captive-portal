@@ -2,6 +2,7 @@
 #include "http_server.h"
 #include "esp_idf_version.h" // esp_get_idf_version()
 #include "cJSON.h"
+#include "dns/dns_server.h"
 #include "esp_app_desc.h" // esp_app_get_description()
 #include "esp_err.h"
 #include "esp_heap_caps.h" // esp_get_free_heap_size()
@@ -45,6 +46,17 @@ static esp_err_t portal_root_handler (httpd_req_t *req)
 // Android / iOS captive portal detection endpoints
 // they probe these URLs — we redirect everything to our page
 static esp_err_t captive_redirect_handler (httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_send(req, NULL, 0);
+    return ESP_OK;
+}
+
+// Catch-all 404 handler: redirect any unrecognised path to the portal.
+// This handles probe URLs from OSes we didn't explicitly register
+// (e.g. /connecttest.txt, /success.txt, /library/test/success.html …)
+static esp_err_t captive_404_handler (httpd_req_t *req, httpd_err_code_t err)
 {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
@@ -269,9 +281,12 @@ static esp_err_t reset_wifi_handler (httpd_req_t *req)
 
 void http_server_start_portal (void)
 {
+    dns_server_start();
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 8;
     httpd_start(&server, &config);
+    httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, captive_404_handler);
 
     // main portal page
     httpd_register_uri_handler(server,
@@ -364,6 +379,7 @@ void http_server_start_main (void)
 
 void http_server_stop (void)
 {
+    dns_server_stop();
     if (server)
     {
         httpd_stop(server);

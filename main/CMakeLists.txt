@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "wifi/wifi_manager.c"
         "http/http_server.c"
+        "dns/dns_server.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
