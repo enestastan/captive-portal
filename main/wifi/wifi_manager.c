@@ -112,10 +112,10 @@ void wifi_manager_start_ap (void)
                 .authmode = strlen(AP_PASS) ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN,
             },
     };
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
     ESP_ERROR_CHECK(esp_wifi_start());
-    ESP_LOGI(TAG, "SoftAP started: %s", AP_SSID);
+    ESP_LOGI(TAG, "SoftAP started: %s (APSTA mode)", AP_SSID);
 }
 
 void wifi_manager_start_sta (void)
