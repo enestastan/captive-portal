@@ -274,9 +274,12 @@ void http_server_start_portal (void)
     httpd_start(&server, &config);
 
     // main portal page
-    httpd_register_uri_handler(
-        server,
-        &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = portal_root_handler});
+    httpd_register_uri_handler(server,
+                               &(httpd_uri_t){
+                                   .uri = "/",
+                                   .method = HTTP_GET,
+                                   .handler = portal_root_handler,
+                               });
 
     // WiFi scan API
     httpd_register_uri_handler(server,
