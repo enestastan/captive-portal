@@ -63,7 +63,14 @@ static esp_err_t portal_scan_handler (httpd_req_t *req)
                 .max = 1300,
             },
     };
-    esp_wifi_scan_start(&scan_cfg, true); // blocking scan
+    esp_err_t status = esp_wifi_scan_start(&scan_cfg, true); // blocking scan
+    if (ESP_OK != status)
+    {
+        ESP_LOGE(TAG, "WiFi scan failed: %s (0x%x)", esp_err_to_name(status), status);
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, "{\"error\":\"scan failed\"}");
+        return ESP_FAIL;
+    }
 
     uint16_t count = 20;
     wifi_ap_record_t ap_records[20];
