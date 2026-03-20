@@ -65,8 +65,13 @@ bool wifi_manager_has_credentials (void)
     esp_err_t ret = nvs_open(NVS_NS, NVS_READONLY, &h);
     if (ret != ESP_OK)
         return false;
+
+    // check if both ssid and pass keys actually exist (not just if namespace exists)
+    size_t ssid_len = 0, pass_len = 0;
+    bool has = (nvs_get_str(h, "ssid", NULL, &ssid_len) == ESP_OK && ssid_len > 0) &&
+               (nvs_get_str(h, "pass", NULL, &pass_len) == ESP_OK && pass_len > 0);
     nvs_close(h);
-    return true;
+    return has;
 }
 
 esp_err_t wifi_manager_save_credentials (const char *ssid, const char *pass)
