@@ -85,28 +85,3 @@
 </body>
 
 </html>
-```
-
-## The state machine in one picture
-```
-boot
-│
-├─ no credentials ──→ SoftAP + portal server
-│ │
-│ phone connects to AP
-│ │
-│ scan + select network
-│ │
-│ POST /api/connect
-│ │
-│ save to NVS
-│ │
-└─ has credentials ──→ STA mode
-│
-┌──────┴──────┐
-connected failed
-│ │
-main server clear NVS
-+ mDNS + restart
-│
-http://mydevice.local
