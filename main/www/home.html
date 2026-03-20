@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MyDevice</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap"
+        rel="stylesheet">
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        :root {
+            --bg: #0d0f0e;
+            --surface: #141716;
+            --border: #1f2421;
+            --border-hi: #2a3230;
+            --green: #00e676;
+            --green-dim: #00c853;
+            --green-glow: #00e67622;
+            --amber: #ffab40;
+            --red: #ff5252;
+            --text: #e8ede9;
+            --text-dim: #7a8a7d;
+            --text-faint: #3a4a3d;
+            --mono: 'IBM Plex Mono', monospace;
+            --sans: 'IBM Plex Sans', sans-serif;
+        }
+
+        html,
+        body {
+            height: 100%;
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--sans);
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        /* subtle scanline texture */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: repeating-linear-gradient(0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(0, 0, 0, 0.08) 2px,
+                    rgba(0, 0, 0, 0.08) 4px);
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        .layout {
+            min-height: 100vh;
+            display: grid;
+            grid-template-rows: auto 1fr auto;
+            max-width: 680px;
+            margin: 0 auto;
+            padding: 0 20px;
+        }
+
+        /* ── header ── */
+        header {
+            padding: 28px 0 24px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .wordmark {
+            font-family: var(--mono);
+            font-size: 13px;
+            font-weight: 500;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+        }
+
+        .wordmark span {
+            color: var(--green);
+        }
+
+        .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: 0.08em;
+            color: var(--text-dim);
+            text-transform: uppercase;
+        }
+
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green);
+            animation: pulse 2.4s ease-in-out infinite;
+        }
+
+        .dot.offline {
+            background: var(--red);
+            box-shadow: 0 0 8px var(--red);
+            animation: none;
+        }
+
+        .dot.warn {
+            background: var(--amber);
+            box-shadow: 0 0 8px var(--amber);
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.35;
+            }
+        }
+
+        /* ── main ── */
+        main {
+            padding: 32px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        /* section label */
+        .section-label {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: var(--text-faint);
+            margin-bottom: 10px;
+        }
+
+        /* ── card ── */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 20px 24px;
+            transition: border-color 0.2s;
+        }
+
+        .card:hover {
+            border-color: var(--border-hi);
+        }
+
+        /* ── stat grid ── */
+        .stat-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1px;
+            background: var(--border);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .stat {
+            background: var(--surface);
+            padding: 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .stat-label {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+        }
+
+        .stat-value {
+            font-family: var(--mono);
+            font-size: 22px;
+            font-weight: 500;
+            color: var(--green);
+            line-height: 1;
+            letter-spacing: -0.02em;
+        }
+
+        .stat-value.amber {
+            color: var(--amber);
+        }
+
+        .stat-value.small {
+            font-size: 14px;
+            letter-spacing: 0;
+            margin-top: 2px;
+        }
+
+        .stat-unit {
+            font-size: 11px;
+            color: var(--text-dim);
+            font-weight: 400;
+            margin-left: 3px;
+        }
+
+        /* ── info rows ── */
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            padding: 10px 0;
+            border-bottom: 1px solid var(--border);
+            gap: 16px;
+        }
+
+        .info-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .info-row:first-child {
+            padding-top: 0;
+        }
+
+        .info-key {
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: 0.06em;
+            color: var(--text-dim);
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .info-val {
+            font-family: var(--mono);
+            font-size: 12px;
+            color: var(--text);
+            text-align: right;
+            word-break: break-all;
+        }
+
+        .info-val.green {
+            color: var(--green);
+        }
+
+        .info-val.amber {
+            color: var(--amber);
+        }
+
+        /* ── bar ── */
+        .bar-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .bar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+        }
+
+        .bar-track {
+            height: 4px;
+            background: var(--border);
+            border-radius: 2px;
+            overflow: hidden;
+        }
+
+        .bar-fill {
+            height: 100%;
+            border-radius: 2px;
+            background: var(--green);
+            transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .bar-fill.amber {
+            background: var(--amber);
+        }
+
+        .bar-fill.red {
+            background: var(--red);
+        }
+
+        /* ── log ── */
+        .log {
+            font-family: var(--mono);
+            font-size: 11px;
+            line-height: 1.7;
+            color: var(--text-dim);
+            max-height: 140px;
+            overflow-y: auto;
+            padding: 4px 0;
+        }
+
+        .log::-webkit-scrollbar {
+            width: 3px;
+        }
+
+        .log::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .log::-webkit-scrollbar-thumb {
+            background: var(--border-hi);
+            border-radius: 2px;
+        }
+
+        .log-line {
+            display: flex;
+            gap: 12px;
+        }
+
+        .log-time {
+            color: var(--text-faint);
+            flex-shrink: 0;
+        }
+
+        .log-msg.ok {
+            color: var(--green);
+        }
+
+        .log-msg.warn {
+            color: var(--amber);
+        }
+
+        .log-msg.err {
+            color: var(--red);
+        }
+
+        /* ── actions ── */
+        .actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            padding: 9px 18px;
+            border-radius: 3px;
+            border: 1px solid;
+            cursor: pointer;
+            transition: all 0.15s;
+            background: transparent;
+        }
+
+        .btn-ghost {
+            border-color: var(--border-hi);
+            color: var(--text-dim);
+        }
+
+        .btn-ghost:hover {
+            border-color: var(--green);
+            color: var(--green);
+            background: var(--green-glow);
+        }
+
+        .btn-danger {
+            border-color: #2a1a1a;
+            color: #7a4040;
+        }
+
+        .btn-danger:hover {
+            border-color: var(--red);
+            color: var(--red);
+            background: rgba(255, 82, 82, 0.08);
+        }
+
+        .btn:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+
+        /* ── modal ── */
+        .modal-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.75);
+            z-index: 200;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .modal-backdrop.open {
+            display: flex;
+        }
+
+        .modal {
+            background: var(--surface);
+            border: 1px solid var(--border-hi);
+            border-radius: 4px;
+            padding: 28px;
+            width: 100%;
+            max-width: 360px;
+        }
+
+        .modal h3 {
+            font-family: var(--mono);
+            font-size: 13px;
+            font-weight: 500;
+            letter-spacing: 0.08em;
+            color: var(--text);
+            margin-bottom: 10px;
+        }
+
+        .modal p {
+            font-size: 13px;
+            color: var(--text-dim);
+            margin-bottom: 24px;
+            line-height: 1.6;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+        }
+
+        /* ── footer ── */
+        footer {
+            padding: 20px 0;
+            border-top: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .footer-text {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: 0.08em;
+            color: var(--text-faint);
+        }
+
+        .refresh-btn {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-faint);
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 4px 0;
+            transition: color 0.15s;
+        }
+
+        .refresh-btn:hover {
+            color: var(--green);
+        }
+
+        /* ── fade in ── */
+        .card,
+        .stat-grid {
+            animation: fadein 0.4s ease both;
+        }
+
+        .card:nth-child(2) {
+            animation-delay: 0.05s;
+        }
+
+        .card:nth-child(3) {
+            animation-delay: 0.10s;
+        }
+
+        .card:nth-child(4) {
+            animation-delay: 0.15s;
+        }
+
+        .card:nth-child(5) {
+            animation-delay: 0.20s;
+        }
+
+        @keyframes fadein {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="layout">
+
+        <header>
+            <div class="wordmark">esp32 / <span>mydevice</span></div>
+            <div class="status-pill">
+                <div class="dot" id="status-dot"></div>
+                <span id="status-text">online</span>
+            </div>
+        </header>
+
+        <main>
+
+            <!-- live stats -->
+            <div>
+                <div class="section-label">System</div>
+                <div class="stat-grid">
+                    <div class="stat">
+                        <div class="stat-label">Uptime</div>
+                        <div class="stat-value" id="uptime">—</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat-label">Free Heap</div>
+                        <div class="stat-value amber" id="heap">—<span class="stat-unit">KB</span></div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat-label">Chip Temp</div>
+                        <div class="stat-value" id="temp">—<span class="stat-unit">°C</span></div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat-label">CPU</div>
+                        <div class="stat-value" id="cpu-freq">160<span class="stat-unit">MHz</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- wifi info -->
+            <div class="card">
+                <div class="section-label">Network</div>
+                <div class="info-row">
+                    <span class="info-key">ssid</span>
+                    <span class="info-val green" id="net-ssid">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">ip address</span>
+                    <span class="info-val" id="net-ip">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">mac address</span>
+                    <span class="info-val" id="net-mac">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">rssi</span>
+                    <span class="info-val" id="net-rssi">—</span>
+                </div>
+                <div style="margin-top:16px;">
+                    <div class="bar-header">
+                        <span class="info-key">signal strength</span>
+                        <span class="info-val" id="rssi-pct">—</span>
+                    </div>
+                    <div style="margin-top:8px;">
+                        <div class="bar-track">
+                            <div class="bar-fill" id="rssi-bar" style="width:0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- firmware info -->
+            <div class="card">
+                <div class="section-label">Firmware</div>
+                <div class="info-row">
+                    <span class="info-key">version</span>
+                    <span class="info-val green" id="fw-version">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">idf version</span>
+                    <span class="info-val" id="fw-idf">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">partition</span>
+                    <span class="info-val" id="fw-partition">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-key">sha256</span>
+                    <span class="info-val small" id="fw-sha">—</span>
+                </div>
+            </div>
+
+            <!-- log -->
+            <div class="card">
+                <div class="section-label">Recent Log</div>
+                <div class="log" id="log-container">
+                    <div class="log-line">
+                        <span class="log-time">00:00:00</span>
+                        <span class="log-msg ok">system ready</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- actions -->
+            <div class="card">
+                <div class="section-label">Actions</div>
+                <div class="actions">
+                    <button class="btn btn-ghost" onclick="reboot()">↺ Reboot</button>
+                    <button class="btn btn-ghost" onclick="refreshData()">⟳ Refresh</button>
+                    <button class="btn btn-danger" onclick="openResetModal()">⚠ Reset WiFi</button>
+                </div>
+            </div>
+
+        </main>
+
+        <footer>
+            <span class="footer-text" id="last-update">last update: —</span>
+            <button class="refresh-btn" onclick="refreshData()">refresh →</button>
+        </footer>
+
+    </div>
+
+    <!-- reset wifi modal -->
+    <div class="modal-backdrop" id="reset-modal">
+        <div class="modal">
+            <h3>Reset WiFi Credentials?</h3>
+            <p>This will erase the saved network credentials and reboot the device into setup mode. You will need to
+                reconnect to <strong>MyDevice-Setup</strong> to configure WiFi again.</p>
+            <div class="modal-actions">
+                <button class="btn btn-ghost" onclick="closeResetModal()">Cancel</button>
+                <button class="btn btn-danger" onclick="confirmReset()">Reset & Reboot</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ── helpers ──────────────────────────────────────────────
+
+        function fmtUptime(seconds) {
+            const d = Math.floor(seconds / 86400);
+            const h = Math.floor((seconds % 86400) / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = seconds % 60;
+            if (d > 0) return `${d}d ${h}h`;
+            if (h > 0) return `${h}h ${m}m`;
+            if (m > 0) return `${m}m ${s}s`;
+            return `${s}s`;
+        }
+
+        function rssiToPercent(rssi) {
+            // -50 dBm = 100%, -100 dBm = 0%
+            return Math.max(0, Math.min(100, 2 * (rssi + 100)));
+        }
+
+        function rssiClass(pct) {
+            if (pct >= 60) return '';
+            if (pct >= 30) return 'amber';
+            return 'red';
+        }
+
+        function now() {
+            return new Date().toLocaleTimeString('en-GB');
+        }
+
+        function addLog(msg, type = 'ok') {
+            const container = document.getElementById('log-container');
+            const line = document.createElement('div');
+            line.className = 'log-line';
+            line.innerHTML = `<span class="log-time">${now()}</span><span class="log-msg ${type}">${msg}</span>`;
+            container.appendChild(line);
+            // keep last 20 lines
+            while (container.children.length > 20) container.removeChild(container.firstChild);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // ── data fetch ───────────────────────────────────────────
+
+        async function refreshData() {
+            try {
+                const res = await fetch('/api/status');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                applyStatus(data);
+                document.getElementById('last-update').textContent = `last update: ${now()}`;
+            } catch (err) {
+                setOffline();
+                addLog(`fetch failed: ${err.message}`, 'err');
+            }
+        }
+
+        function applyStatus(d) {
+            // system
+            document.getElementById('uptime').textContent = fmtUptime(d.uptime ?? 0);
+            document.getElementById('heap').innerHTML = `${Math.round((d.heap ?? 0) / 1024)}<span class="stat-unit">KB</span>`;
+            document.getElementById('temp').innerHTML = `${(d.temp ?? 0).toFixed(1)}<span class="stat-unit">°C</span>`;
+
+            // network
+            document.getElementById('net-ssid').textContent = d.ssid ?? '—';
+            document.getElementById('net-ip').textContent = d.ip ?? '—';
+            document.getElementById('net-mac').textContent = d.mac ?? '—';
+            document.getElementById('net-rssi').textContent = d.rssi != null ? `${d.rssi} dBm` : '—';
+
+            const pct = d.rssi != null ? rssiToPercent(d.rssi) : 0;
+            const cls = rssiClass(pct);
+            document.getElementById('rssi-pct').textContent = `${pct}%`;
+            const bar = document.getElementById('rssi-bar');
+            bar.style.width = `${pct}%`;
+            bar.className = `bar-fill ${cls}`;
+
+            // firmware
+            document.getElementById('fw-version').textContent = d.version ?? '—';
+            document.getElementById('fw-idf').textContent = d.idf_ver ?? '—';
+            document.getElementById('fw-partition').textContent = d.partition ?? '—';
+            document.getElementById('fw-sha').textContent = d.sha256 ? d.sha256.slice(0, 16) + '…' : '—';
+
+            setOnline();
+        }
+
+        function setOnline() {
+            document.getElementById('status-dot').className = 'dot';
+            document.getElementById('status-text').textContent = 'online';
+        }
+
+        function setOffline() {
+            document.getElementById('status-dot').className = 'dot offline';
+            document.getElementById('status-text').textContent = 'offline';
+        }
+
+        // ── actions ──────────────────────────────────────────────
+
+        async function reboot() {
+            addLog('rebooting…', 'warn');
+            try {
+                await fetch('/api/reboot', { method: 'POST' });
+            } catch (_) { }
+            setOffline();
+            // poll until device comes back
+            setTimeout(pollUntilOnline, 3000);
+        }
+
+        async function pollUntilOnline() {
+            try {
+                const res = await fetch('/api/status');
+                if (res.ok) { refreshData(); addLog('device back online', 'ok'); return; }
+            } catch (_) { }
+            setTimeout(pollUntilOnline, 2000);
+        }
+
+        function openResetModal() { document.getElementById('reset-modal').classList.add('open'); }
+        function closeResetModal() { document.getElementById('reset-modal').classList.remove('open'); }
+
+        async function confirmReset() {
+            closeResetModal();
+            addLog('clearing wifi credentials…', 'warn');
+            try {
+                await fetch('/api/reset-wifi', { method: 'POST' });
+            } catch (_) { }
+            addLog('device rebooting into setup mode', 'warn');
+            setOffline();
+        }
+
+        // close modal on backdrop click
+        document.getElementById('reset-modal').addEventListener('click', function (e) {
+            if (e.target === this) closeResetModal();
+        });
+
+        // ── init ─────────────────────────────────────────────────
+
+        refreshData();
+        setInterval(refreshData, 5000);   // poll every 5s
+    </script>
+</body>
+
+</html>

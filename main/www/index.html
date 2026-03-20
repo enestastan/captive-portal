@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Device Setup</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            max-width: 400px;
+            margin: 40px auto;
+            padding: 0 16px;
+        }
+
+        input,
+        select {
+            width: 100%;
+            padding: 8px;
+            margin: 8px 0;
+            box-sizing: border-box;
+        }
+
+        button {
+            width: 100%;
+            padding: 10px;
+            background: #0070f3;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        #status {
+            margin-top: 16px;
+            color: green;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>WiFi Setup</h2>
+
+    <label>Network</label>
+    <select id="ssid">
+        <option>Scanning...</option>
+    </select>
+
+    <label>Password</label>
+    <input type="password" id="pass" placeholder="Enter password">
+
+    <button onclick="connect()">Connect</button>
+    <div id="status"></div>
+
+    <script>
+        // scan on load
+        async function scan() {
+            const res = await fetch('/api/scan');
+            const nets = await res.json();
+            const sel = document.getElementById('ssid');
+            sel.innerHTML = nets
+                .map(n => `<option value="${n.ssid}">${n.ssid} (${n.rssi} dBm)${n.secure ? ' 🔒' : ''}</option>`)
+                .join('');
+        }
+
+        async function connect() {
+            const ssid = document.getElementById('ssid').value;
+            const pass = document.getElementById('pass').value;
+            document.getElementById('status').textContent = 'Connecting...';
+
+            const res = await fetch('/api/connect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ssid, pass }),
+            });
+            const data = await res.json();
+            if (data.status === 'ok') {
+                document.getElementById('status').textContent =
+                    'Connected! Reconnect your device to your home network, then visit http://mydevice.local';
+            }
+        }
+
+        scan();
+    </script>
+</body>
+
+</html>
+```
+
+## The state machine in one picture
+```
+boot
+│
+├─ no credentials ──→ SoftAP + portal server
+│ │
+│ phone connects to AP
+│ │
+│ scan + select network
+│ │
+│ POST /api/connect
+│ │
+│ save to NVS
+│ │
+└─ has credentials ──→ STA mode
+│
+┌──────┴──────┐
+connected failed
+│ │
+main server clear NVS
++ mDNS + restart
+│
+http://mydevice.local

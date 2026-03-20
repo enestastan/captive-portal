@@ -1,0 +1,142 @@
+
+#include "wifi_manager.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include <string.h>
+
+#define TAG         "wifi_mgr"
+#define NVS_NS      "wifi"
+#define AP_SSID     "MyDevice-Setup"
+#define AP_PASS     "" // open AP — or set a password
+#define MAX_RETRIES 5
+
+EventGroupHandle_t wifi_event_group;
+static int retry_count = 0;
+
+static void event_handler (void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START)
+    {
+        esp_wifi_connect();
+    }
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
+    {
+        if (retry_count < MAX_RETRIES)
+        {
+            retry_count++;
+            ESP_LOGI(TAG, "Retrying connection (%d/%d)", retry_count, MAX_RETRIES);
+            esp_wifi_connect();
+        }
+        else
+        {
+            ESP_LOGE(TAG, "Failed to connect after %d attempts", MAX_RETRIES);
+            xEventGroupSetBits(wifi_event_group, WIFI_FAIL_BIT);
+        }
+    }
+    else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
+    {
+        ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
+        ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        retry_count = 0;
+        xEventGroupSetBits(wifi_event_group, WIFI_CONNECTED_BIT);
+    }
+}
+
+void wifi_manager_init (void)
+{
+    wifi_event_group = xEventGroupCreate();
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event_handler, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, event_handler, NULL);
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+}
+
+bool wifi_manager_has_credentials (void)
+{
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(NVS_NS, NVS_READONLY, &h);
+    if (ret != ESP_OK)
+        return false;
+    nvs_close(h);
+    return true;
+}
+
+esp_err_t wifi_manager_save_credentials (const char *ssid, const char *pass)
+{
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(NVS_NS, NVS_READWRITE, &h));
+
+    if (0 == strlen(ssid) || 0 == strlen(pass))
+    {
+        nvs_close(h);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_set_str(h, "ssid", ssid);
+    nvs_set_str(h, "pass", pass);
+    esp_err_t ret = nvs_commit(h);
+    nvs_close(h);
+    return ret;
+}
+
+void wifi_manager_clear_credentials (void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_erase_all(h);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+void wifi_manager_start_ap (void)
+{
+    esp_netif_create_default_wifi_ap();
+
+    wifi_config_t ap_config = {
+        .ap =
+            {
+                .ssid = AP_SSID,
+                .ssid_len = strlen(AP_SSID),
+                .password = AP_PASS,
+                .max_connection = 4,
+                .authmode = strlen(AP_PASS) ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN,
+            },
+    };
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_LOGI(TAG, "SoftAP started: %s", AP_SSID);
+}
+
+void wifi_manager_start_sta (void)
+{
+    nvs_handle_t h;
+    char ssid[32] = {0}, pass[64] = {0};
+    size_t ssid_len = sizeof(ssid), pass_len = sizeof(pass);
+
+    nvs_open(NVS_NS, NVS_READONLY, &h);
+    nvs_get_str(h, "ssid", ssid, &ssid_len);
+    nvs_get_str(h, "pass", pass, &pass_len);
+    nvs_close(h);
+
+    esp_netif_create_default_wifi_sta();
+
+    wifi_config_t sta_config = {0};
+    strlcpy((char *)sta_config.sta.ssid, ssid, sizeof(sta_config.sta.ssid));
+    strlcpy((char *)sta_config.sta.password, pass, sizeof(sta_config.sta.password));
+
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_LOGI(TAG, "STA started, connecting to: %s", ssid);
+}

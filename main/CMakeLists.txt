@@ -1,0 +1,24 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "wifi/wifi_manager.c"
+        "http/http_server.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        driver
+        esp_driver_tsens    # temperature sensor component
+        esp_app_format      # esp_app_get_description()
+        app_update          # esp_ota_get_running_partition(), esp_partition_get_sha256()
+        esp_timer
+        esp_wifi
+        esp_netif
+        esp_event
+        esp_http_server
+        mdns
+        nvs_flash
+        json
+)
+
+# embed HTML files into the binary
+target_add_binary_data(${COMPONENT_TARGET} "www/index.html" TEXT)
+target_add_binary_data(${COMPONENT_TARGET} "www/home.html"  TEXT)
