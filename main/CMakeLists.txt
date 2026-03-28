@@ -17,7 +17,7 @@ idf_component_register(
         esp_http_server
         mdns
         nvs_flash
-        json
+        cjson
 )
 
 # embed HTML files into the binary

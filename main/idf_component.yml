@@ -2,3 +2,5 @@ dependencies:
   idf: ">=5.0"
   espressif/mdns:
     version: ">=1.0.0"
+  espressif/cjson:
+    version: ">=1.7.0"
