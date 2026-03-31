@@ -4,6 +4,7 @@ A WiFi provisioning firmware for ESP32 using a captive portal. On first boot, th
 
 ## How it works
 
+
 ```
 Boot
  │
