@@ -1,0 +1,28 @@
+menu "Telegram Bot"
+
+    config TELEGRAM_BOT_TOKEN
+        string "Bot API token"
+        default ""
+        help
+            Token from @BotFather. Leave empty to disable the bot.
+
+    config TELEGRAM_CHAT_ID
+        string "Authorized chat ID"
+        default ""
+        help
+            Only messages from this chat ID are processed.
+            Find yours by messaging @userinfobot on Telegram.
+
+    config TELEGRAM_POLL_TIMEOUT
+        int "Long-poll timeout (seconds)"
+        default 30
+        range 5 60
+
+    config TIMEZONE
+        string "POSIX timezone string"
+        default "UTC-0"
+        help
+            Used for timed-job scheduling.
+            Examples: UTC-0, CET-1CEST, EET-2EEST, TRT-3
+
+endmenu

@@ -1,14 +1,29 @@
 #include "esp_log.h"
+#include "esp_sntp.h"
+#include "features/builtins.h"
+#include "features/timed_jobs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "http/http_server.h"
 #include "nvs_flash.h"
+#include "telegram/telegram_bot.h"
 #include "wifi/wifi_manager.h"
 
 #define TAG "main"
 
-void app_main (void)
+static void sntp_sync_init(void)
+{
+    ESP_LOGI(TAG, "Starting SNTP time sync");
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_init();
+
+    setenv("TZ", CONFIG_TIMEZONE, 1);
+    tzset();
+}
+
+void app_main(void)
 {
     // init NVS
     // nvs_flash_erase();
@@ -55,6 +70,15 @@ void app_main (void)
     // connected to home network — start main server
     http_server_stop();
     http_server_start_main();
+
+    // sync real-time clock for timed jobs
+    sntp_sync_init();
+
+    // start Telegram bot and register features
+    telegram_bot_init();
+    builtins_init();
+    timed_jobs_init();
+    telegram_bot_start();
 
     // mark app valid for OTA rollback safety
     // esp_ota_mark_app_valid_cancel_rollback();

@@ -4,6 +4,9 @@ idf_component_register(
         "wifi/wifi_manager.c"
         "http/http_server.c"
         "dns/dns_server.c"
+        "telegram/telegram_bot.c"
+        "features/builtins.c"
+        "features/timed_jobs.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
@@ -15,6 +18,8 @@ idf_component_register(
         esp_netif
         esp_event
         esp_http_server
+        esp_http_client     # HTTPS calls to Telegram API
+        esp_tls             # TLS + certificate bundle
         mdns
         nvs_flash
         cjson
