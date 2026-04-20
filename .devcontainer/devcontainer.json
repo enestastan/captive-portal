@@ -11,9 +11,15 @@
 			},
 			"extensions": [
 				"espressif.esp-idf-extension",
-				"espressif.esp-idf-web"
+				"espressif.esp-idf-web",
+				"mhutchie.git-graph",
+				"ms-vscode.cmake-tools",
+				"twxs.cmake",
+				"anthropic.claude-code"
 			]
 		}
 	},
-	"runArgs": ["--privileged"]
+	"runArgs": [
+		"--privileged"
+	]
 }
