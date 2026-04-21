@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,8 @@
 #define MAX_COMMANDS 32
 #define RESP_BUF_CAP 4096
 #define API_URL_FMT  "https://api.telegram.org/bot%s/%s"
+#define NVS_NS       "telegram"
+#define NVS_KEY_OFF  "offset"
 
 static bot_command_t s_commands[MAX_COMMANDS];
 static int s_cmd_count = 0;
@@ -143,11 +146,34 @@ static void dispatch(int64_t chat_id, const char *text)
     telegram_bot_send_message(chat_id, reply);
 }
 
+/* ── update-offset persistence ────────────────────────────────────────── */
+
+static int64_t load_offset(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
+        return 0;
+    int64_t off = 0;
+    nvs_get_i64(h, NVS_KEY_OFF, &off);
+    nvs_close(h);
+    return off;
+}
+
+static void save_offset(int64_t offset)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+        return;
+    nvs_set_i64(h, NVS_KEY_OFF, offset);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 /* ── long-polling task ────────────────────────────────────────────────── */
 
 static void poll_task(void *arg)
 {
-    int64_t offset = 0;
+    int64_t offset = load_offset();
     char method[256];
     const int poll_s = CONFIG_TELEGRAM_POLL_TIMEOUT;
     const int http_timeout = (poll_s + 5) * 1000;
@@ -183,7 +209,10 @@ static void poll_task(void *arg)
             {
                 int64_t id = (int64_t)uid->valuedouble;
                 if (id >= offset)
+                {
                     offset = id + 1;
+                    save_offset(offset);
+                }
             }
 
             cJSON *msg = cJSON_GetObjectItem(update, "message");
