@@ -47,14 +47,14 @@ static void save_jobs(void)
 
     for (int i = 0; i < s_job_count; i++)
     {
-        char key[8];
+        char key[16];
         snprintf(key, sizeof(key), "j%d", i);
         nvs_set_blob(h, key, &s_jobs[i], sizeof(timed_job_t));
     }
     /* erase stale slots */
     for (int i = s_job_count; i < MAX_JOBS; i++)
     {
-        char key[8];
+        char key[16];
         snprintf(key, sizeof(key), "j%d", i);
         nvs_erase_key(h, key);
     }
@@ -79,7 +79,7 @@ static void load_jobs(void)
 
     for (int i = 0; i < count && i < MAX_JOBS; i++)
     {
-        char key[8];
+        char key[16];
         snprintf(key, sizeof(key), "j%d", i);
         size_t len = sizeof(timed_job_t);
         if (nvs_get_blob(h, key, &s_jobs[i], &len) == ESP_OK)
@@ -258,7 +258,7 @@ static void cmd_addjob(int64_t chat_id, const char *args)
     char dfmt[64];
     format_days(days, dfmt, sizeof(dfmt));
 
-    char reply[256];
+    char reply[384];
     snprintf(reply, sizeof(reply), "Job #%d added: %02d:%02d %s -> %s", job->id, hour, minute,
              dfmt, cmd);
     telegram_bot_send_message(chat_id, reply);

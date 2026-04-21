@@ -85,7 +85,7 @@ static cJSON *api_call(const char *method, const char *body, int timeout_ms)
 
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "HTTP %s err %d", method, err);
+        ESP_LOGE(TAG, "HTTP %s err 0x%x (status=%d, body=%.120s)", method, err, status, buf);
         free(buf);
         return NULL;
     }

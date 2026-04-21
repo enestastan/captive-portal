@@ -19,7 +19,7 @@ idf_component_register(
         esp_event
         esp_http_server
         esp_http_client     # HTTPS calls to Telegram API
-        esp_tls             # TLS + certificate bundle
+        esp-tls             # TLS + certificate bundle
         mdns
         nvs_flash
         cjson
