@@ -3,19 +3,35 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include <string.h>
 
-#define TAG         "wifi_mgr"
-#define NVS_NS      "wifi"
-#define AP_SSID     "MyDevice-Setup"
-#define AP_PASS     "" // open AP — or set a password
-#define MAX_RETRIES 5
+#define TAG                   "wifi_mgr"
+#define NVS_NS                "wifi"
+#define AP_SSID               "MyDevice-Setup"
+#define AP_PASS               "" // open AP — or set a password
+#define MAX_RETRIES           5
+#define RECONNECT_INTERVAL_US (10ULL * 1000 * 1000) // 10 seconds
+
+typedef enum
+{
+    PHASE_STARTUP, // never connected yet — failure → reboot into portal
+    PHASE_RUNTIME, // connected at least once — failure → retry indefinitely
+} wifi_phase_t;
 
 EventGroupHandle_t wifi_event_group;
 static int retry_count = 0;
+static wifi_phase_t s_phase = PHASE_STARTUP;
+static esp_timer_handle_t s_reconnect_timer = NULL;
+
+static void reconnect_timer_cb (void *arg)
+{
+    ESP_LOGI(TAG, "Attempting WiFi reconnect...");
+    esp_wifi_connect();
+}
 
 static void event_handler (void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -25,16 +41,29 @@ static void event_handler (void *arg, esp_event_base_t base, int32_t id, void *d
     }
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
     {
-        if (retry_count < MAX_RETRIES)
+        if (s_phase == PHASE_STARTUP)
         {
-            retry_count++;
-            ESP_LOGI(TAG, "Retrying connection (%d/%d)", retry_count, MAX_RETRIES);
-            esp_wifi_connect();
+            if (retry_count < MAX_RETRIES)
+            {
+                retry_count++;
+                ESP_LOGI(TAG, "Retrying connection (%d/%d)", retry_count, MAX_RETRIES);
+                esp_wifi_connect();
+            }
+            else
+            {
+                ESP_LOGE(TAG, "Failed to connect after %d attempts", MAX_RETRIES);
+                xEventGroupSetBits(wifi_event_group, WIFI_FAIL_BIT);
+            }
         }
         else
         {
-            ESP_LOGE(TAG, "Failed to connect after %d attempts", MAX_RETRIES);
-            xEventGroupSetBits(wifi_event_group, WIFI_FAIL_BIT);
+            // runtime drop — schedule a reconnect attempt, avoid double-scheduling
+            xEventGroupClearBits(wifi_event_group, WIFI_CONNECTED_BIT);
+            ESP_LOGW(TAG, "WiFi lost, reconnecting in %llu s", RECONNECT_INTERVAL_US / 1000000ULL);
+            if (!esp_timer_is_active(s_reconnect_timer))
+            {
+                esp_timer_start_once(s_reconnect_timer, RECONNECT_INTERVAL_US);
+            }
         }
     }
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
@@ -42,6 +71,8 @@ static void event_handler (void *arg, esp_event_base_t base, int32_t id, void *d
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
         ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
         retry_count = 0;
+        s_phase = PHASE_RUNTIME;
+        esp_timer_stop(s_reconnect_timer);
         xEventGroupSetBits(wifi_event_group, WIFI_CONNECTED_BIT);
     }
 }
@@ -57,6 +88,12 @@ void wifi_manager_init (void)
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+
+    const esp_timer_create_args_t timer_args = {
+        .callback = reconnect_timer_cb,
+        .name = "wifi_reconnect",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_reconnect_timer));
 }
 
 bool wifi_manager_has_credentials (void)
