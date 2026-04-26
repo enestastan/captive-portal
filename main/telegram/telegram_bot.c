@@ -23,13 +23,14 @@ static TaskHandle_t s_poll_task = NULL;
 
 /* ── HTTP helper ──────────────────────────────────────────────────────── */
 
-typedef struct {
+typedef struct
+{
     char *buf;
     int len;
     int cap;
 } resp_buf_t;
 
-static esp_err_t http_event_cb(esp_http_client_event_t *evt)
+static esp_err_t http_event_cb (esp_http_client_event_t *evt)
 {
     resp_buf_t *r = evt->user_data;
     if (evt->event_id == HTTP_EVENT_ON_DATA && r)
@@ -49,7 +50,7 @@ static esp_err_t http_event_cb(esp_http_client_event_t *evt)
 
 /* Call a Telegram Bot API method.  Returns parsed JSON (caller must
    cJSON_Delete) or NULL on error.  |body| non-NULL → POST with JSON. */
-static cJSON *api_call(const char *method, const char *body, int timeout_ms)
+static cJSON *api_call (const char *method, const char *body, int timeout_ms)
 {
     char url[320];
     snprintf(url, sizeof(url), API_URL_FMT, CONFIG_TELEGRAM_BOT_TOKEN, method);
@@ -106,7 +107,7 @@ static cJSON *api_call(const char *method, const char *body, int timeout_ms)
 
 /* ── command dispatch ─────────────────────────────────────────────────── */
 
-static void dispatch(int64_t chat_id, const char *text)
+static void dispatch (int64_t chat_id, const char *text)
 {
     if (!text || text[0] != '/')
         return;
@@ -142,13 +143,16 @@ static void dispatch(int64_t chat_id, const char *text)
     }
 
     char reply[160];
-    snprintf(reply, sizeof(reply), "Unknown command: %s\nUse /help to see available commands.", cmd);
+    snprintf(reply,
+             sizeof(reply),
+             "Unknown command: %s\nUse /help to see available commands.",
+             cmd);
     telegram_bot_send_message(chat_id, reply);
 }
 
 /* ── update-offset persistence ────────────────────────────────────────── */
 
-static int64_t load_offset(void)
+static int64_t load_offset (void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
@@ -159,7 +163,7 @@ static int64_t load_offset(void)
     return off;
 }
 
-static void save_offset(int64_t offset)
+static void save_offset (int64_t offset)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
@@ -171,7 +175,7 @@ static void save_offset(int64_t offset)
 
 /* ── long-polling task ────────────────────────────────────────────────── */
 
-static void poll_task(void *arg)
+static void poll_task (void *arg)
 {
     int64_t offset = load_offset();
     char method[256];
@@ -182,7 +186,10 @@ static void poll_task(void *arg)
 
     while (1)
     {
-        snprintf(method, sizeof(method), "getUpdates?offset=%lld&timeout=%d&limit=5", offset,
+        snprintf(method,
+                 sizeof(method),
+                 "getUpdates?offset=%lld&timeout=%d&limit=5",
+                 offset,
                  poll_s);
 
         cJSON *resp = api_call(method, NULL, http_timeout);
@@ -242,14 +249,15 @@ static void poll_task(void *arg)
 
 /* ── public API ───────────────────────────────────────────────────────── */
 
-void telegram_bot_init(void)
+void telegram_bot_init (void)
 {
     s_chat_id = strtoll(CONFIG_TELEGRAM_CHAT_ID, NULL, 10);
     ESP_LOGI(TAG, "Bot init — chat_id=%lld", s_chat_id);
 }
 
-void telegram_bot_register_command(const char *command, const char *description,
-                                   bot_cmd_handler_t handler)
+void telegram_bot_register_command (const char *command,
+                                    const char *description,
+                                    bot_cmd_handler_t handler)
 {
     if (s_cmd_count >= MAX_COMMANDS)
     {
@@ -261,7 +269,7 @@ void telegram_bot_register_command(const char *command, const char *description,
     ESP_LOGI(TAG, "Registered %s", command);
 }
 
-void telegram_bot_start(void)
+void telegram_bot_start (void)
 {
     if (strlen(CONFIG_TELEGRAM_BOT_TOKEN) == 0)
     {
@@ -271,7 +279,7 @@ void telegram_bot_start(void)
     xTaskCreate(poll_task, "tg_poll", 10240, NULL, 5, &s_poll_task);
 }
 
-void telegram_bot_send_message(int64_t chat_id, const char *text)
+void telegram_bot_send_message (int64_t chat_id, const char *text)
 {
     cJSON *body = cJSON_CreateObject();
     cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
@@ -286,23 +294,23 @@ void telegram_bot_send_message(int64_t chat_id, const char *text)
     free(json);
 }
 
-void telegram_bot_send_default(const char *text)
+void telegram_bot_send_default (const char *text)
 {
     telegram_bot_send_message(s_chat_id, text);
 }
 
-void telegram_bot_dispatch(const char *command_line)
+void telegram_bot_dispatch (const char *command_line)
 {
     dispatch(s_chat_id, command_line);
 }
 
-int telegram_bot_get_commands(const bot_command_t **out)
+int telegram_bot_get_commands (const bot_command_t **out)
 {
     *out = s_commands;
     return s_cmd_count;
 }
 
-int64_t telegram_bot_get_chat_id(void)
+int64_t telegram_bot_get_chat_id (void)
 {
     return s_chat_id;
 }

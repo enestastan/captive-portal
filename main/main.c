@@ -12,7 +12,7 @@
 
 #define TAG "main"
 
-static void sntp_sync_init(void)
+static void sntp_sync_init (void)
 {
     ESP_LOGI(TAG, "Starting SNTP time sync");
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -23,7 +23,7 @@ static void sntp_sync_init(void)
     tzset();
 }
 
-void app_main(void)
+void app_main (void)
 {
     // init NVS
     // nvs_flash_erase();
@@ -43,7 +43,7 @@ void app_main(void)
         wifi_manager_start_ap();
         http_server_start_portal();
 
-        // wait here until STA connects (portal_connect_handler triggers this)
+        // wait here until STA connects (portal_api_handler_connect triggers this)
         xEventGroupWaitBits(wifi_event_group, WIFI_CONNECTED_BIT, false, true, portMAX_DELAY);
     }
     else
@@ -69,7 +69,7 @@ void app_main(void)
 
     // connected to home network — start main server
     http_server_stop();
-    http_server_start_main();
+    http_server_start_mydev();
 
     // sync real-time clock for timed jobs
     sntp_sync_init();

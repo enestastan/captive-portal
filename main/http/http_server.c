@@ -36,7 +36,7 @@ static temperature_sensor_handle_t s_temp_sensor = NULL;
 
 // --- captive portal handlers ---
 
-static esp_err_t portal_root_handler (httpd_req_t *req)
+static esp_err_t portal_api_handler_home (httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
     httpd_resp_send(req, (const char *)index_html_start, index_html_end - index_html_start);
@@ -45,7 +45,7 @@ static esp_err_t portal_root_handler (httpd_req_t *req)
 
 // Android / iOS captive portal detection endpoints
 // they probe these URLs — we redirect everything to our page
-static esp_err_t captive_redirect_handler (httpd_req_t *req)
+static esp_err_t portal_api_handler_redirect (httpd_req_t *req)
 {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
@@ -56,7 +56,7 @@ static esp_err_t captive_redirect_handler (httpd_req_t *req)
 // Catch-all 404 handler: redirect any unrecognised path to the portal.
 // This handles probe URLs from OSes we didn't explicitly register
 // (e.g. /connecttest.txt, /success.txt, /library/test/success.html …)
-static esp_err_t captive_404_handler (httpd_req_t *req, httpd_err_code_t err)
+static esp_err_t portal_api_handler_404 (httpd_req_t *req, httpd_err_code_t err)
 {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
@@ -64,7 +64,7 @@ static esp_err_t captive_404_handler (httpd_req_t *req, httpd_err_code_t err)
     return ESP_OK;
 }
 
-static esp_err_t portal_scan_handler (httpd_req_t *req)
+static esp_err_t portal_api_handler_scan (httpd_req_t *req)
 {
     // scan for nearby networks and return as JSON
     wifi_scan_config_t scan_cfg = {
@@ -109,7 +109,7 @@ static esp_err_t portal_scan_handler (httpd_req_t *req)
     return ESP_OK;
 }
 
-static esp_err_t portal_connect_handler (httpd_req_t *req)
+static esp_err_t portal_api_handler_connect (httpd_req_t *req)
 {
     char buf[256] = {0};
     int len = httpd_req_recv(req, buf, sizeof(buf) - 1);
@@ -143,14 +143,14 @@ static esp_err_t portal_connect_handler (httpd_req_t *req)
 
 // --- main page handlers ---
 
-static esp_err_t home_handler (httpd_req_t *req)
+static esp_err_t mydev_api_handler_home (httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
     httpd_resp_send(req, (const char *)home_html_start, home_html_end - home_html_start);
     return ESP_OK;
 }
 
-static esp_err_t api_status_handler (httpd_req_t *req)
+static esp_err_t mydev_api_handler_status (httpd_req_t *req)
 {
     // ── 1. uptime (seconds) ──────────────────────────────────
     int64_t uptime_sec = esp_timer_get_time() / 1000000;
@@ -258,7 +258,7 @@ static esp_err_t api_status_handler (httpd_req_t *req)
     return ESP_OK;
 }
 
-static esp_err_t reboot_handler (httpd_req_t *req)
+static esp_err_t mydev_api_handler_reboot (httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, "{\"status\":\"rebooting\"}");
@@ -267,7 +267,7 @@ static esp_err_t reboot_handler (httpd_req_t *req)
     return ESP_OK;
 }
 
-static esp_err_t reset_wifi_handler (httpd_req_t *req)
+static esp_err_t mydev_api_handler_reset_wifi (httpd_req_t *req)
 {
     wifi_manager_clear_credentials();
     httpd_resp_set_type(req, "application/json");
@@ -286,14 +286,14 @@ void http_server_start_portal (void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 8;
     httpd_start(&server, &config);
-    httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, captive_404_handler);
+    httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, portal_api_handler_404);
 
     // main portal page
     httpd_register_uri_handler(server,
                                &(httpd_uri_t){
                                    .uri = "/",
                                    .method = HTTP_GET,
-                                   .handler = portal_root_handler,
+                                   .handler = portal_api_handler_home,
                                });
 
     // WiFi scan API
@@ -301,7 +301,7 @@ void http_server_start_portal (void)
                                &(httpd_uri_t){
                                    .uri = "/api/scan",
                                    .method = HTTP_GET,
-                                   .handler = portal_scan_handler,
+                                   .handler = portal_api_handler_scan,
                                });
 
     // connect API
@@ -309,7 +309,7 @@ void http_server_start_portal (void)
                                &(httpd_uri_t){
                                    .uri = "/api/connect",
                                    .method = HTTP_POST,
-                                   .handler = portal_connect_handler,
+                                   .handler = portal_api_handler_connect,
                                });
 
     // captive portal detection redirects
@@ -318,19 +318,19 @@ void http_server_start_portal (void)
                                &(httpd_uri_t){
                                    .uri = "/hotspot-detect.html",
                                    .method = HTTP_GET,
-                                   .handler = captive_redirect_handler,
+                                   .handler = portal_api_handler_redirect,
                                });
     httpd_register_uri_handler(server,
                                &(httpd_uri_t){
                                    .uri = "/generate_204",
                                    .method = HTTP_GET,
-                                   .handler = captive_redirect_handler,
+                                   .handler = portal_api_handler_redirect,
                                });
 
     ESP_LOGI(TAG, "Portal server started");
 }
 
-void http_server_start_main (void)
+void http_server_start_mydev (void)
 {
 #if SOC_TEMP_SENSOR_SUPPORTED
     temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
@@ -349,13 +349,13 @@ void http_server_start_main (void)
 
     httpd_register_uri_handler(
         server,
-        &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = home_handler});
+        &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = mydev_api_handler_home});
 
     httpd_register_uri_handler(server,
                                &(httpd_uri_t){
                                    .uri = "/api/status",
                                    .method = HTTP_GET,
-                                   .handler = api_status_handler,
+                                   .handler = mydev_api_handler_status,
                                });
 
     // reboot
@@ -363,7 +363,7 @@ void http_server_start_main (void)
                                &(httpd_uri_t){
                                    .uri = "/api/reboot",
                                    .method = HTTP_POST, // not HTTP_GET
-                                   .handler = reboot_handler,
+                                   .handler = mydev_api_handler_reboot,
                                });
 
     // reset wifi
@@ -371,7 +371,7 @@ void http_server_start_main (void)
                                &(httpd_uri_t){
                                    .uri = "/api/reset-wifi",
                                    .method = HTTP_POST, // not HTTP_GET
-                                   .handler = reset_wifi_handler,
+                                   .handler = mydev_api_handler_reset_wifi,
                                });
 
     ESP_LOGI(TAG, "Main server started — http://mydevice.local");

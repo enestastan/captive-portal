@@ -18,7 +18,7 @@
 
 /* ── /help ────────────────────────────────────────────────────────────── */
 
-static void cmd_help(int64_t chat_id, const char *args)
+static void cmd_help (int64_t chat_id, const char *args)
 {
     const bot_command_t *cmds;
     int count = telegram_bot_get_commands(&cmds);
@@ -27,7 +27,10 @@ static void cmd_help(int64_t chat_id, const char *args)
     int off = snprintf(buf, sizeof(buf), "Available commands:\n\n");
     for (int i = 0; i < count && off < (int)sizeof(buf) - 80; i++)
     {
-        off += snprintf(buf + off, sizeof(buf) - off, "%s — %s\n", cmds[i].command,
+        off += snprintf(buf + off,
+                        sizeof(buf) - off,
+                        "%s — %s\n",
+                        cmds[i].command,
                         cmds[i].description);
     }
     telegram_bot_send_message(chat_id, buf);
@@ -35,7 +38,7 @@ static void cmd_help(int64_t chat_id, const char *args)
 
 /* ── /status ──────────────────────────────────────────────────────────── */
 
-static void cmd_status(int64_t chat_id, const char *args)
+static void cmd_status (int64_t chat_id, const char *args)
 {
     int64_t up = esp_timer_get_time() / 1000000;
     uint32_t heap = esp_get_free_heap_size();
@@ -70,7 +73,8 @@ static void cmd_status(int64_t chat_id, const char *args)
         strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &t);
 
     char buf[512];
-    snprintf(buf, sizeof(buf),
+    snprintf(buf,
+             sizeof(buf),
              "Device Status\n"
              "Uptime: %lldh %lldm %llds\n"
              "Free heap: %lu bytes\n"
@@ -78,7 +82,14 @@ static void cmd_status(int64_t chat_id, const char *args)
              "IP: %s\n"
              "Time: %s\n"
              "Firmware: %s",
-             up / 3600, (up % 3600) / 60, up % 60, (unsigned long)heap, ssid, rssi, ip, ts,
+             up / 3600,
+             (up % 3600) / 60,
+             up % 60,
+             (unsigned long)heap,
+             ssid,
+             rssi,
+             ip,
+             ts,
              desc->version);
 
     telegram_bot_send_message(chat_id, buf);
@@ -86,7 +97,7 @@ static void cmd_status(int64_t chat_id, const char *args)
 
 /* ── /reboot ──────────────────────────────────────────────────────────── */
 
-static void cmd_reboot(int64_t chat_id, const char *args)
+static void cmd_reboot (int64_t chat_id, const char *args)
 {
     telegram_bot_send_message(chat_id, "Rebooting...");
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -95,7 +106,7 @@ static void cmd_reboot(int64_t chat_id, const char *args)
 
 /* ── /resetwifi ───────────────────────────────────────────────────────── */
 
-static void cmd_resetwifi(int64_t chat_id, const char *args)
+static void cmd_resetwifi (int64_t chat_id, const char *args)
 {
     telegram_bot_send_message(chat_id, "Clearing WiFi credentials and rebooting...");
     wifi_manager_clear_credentials();
@@ -105,10 +116,12 @@ static void cmd_resetwifi(int64_t chat_id, const char *args)
 
 /* ── registration ─────────────────────────────────────────────────────── */
 
-void builtins_init(void)
+void builtins_init (void)
 {
     telegram_bot_register_command("/help", "Show available commands", cmd_help);
-    telegram_bot_register_command("/status", "Device status (uptime, heap, WiFi, time)", cmd_status);
+    telegram_bot_register_command("/status",
+                                  "Device status (uptime, heap, WiFi, time)",
+                                  cmd_status);
     telegram_bot_register_command("/reboot", "Reboot the device", cmd_reboot);
     telegram_bot_register_command("/resetwifi", "Clear WiFi credentials and reboot", cmd_resetwifi);
     ESP_LOGI(TAG, "Built-in commands registered");

@@ -18,7 +18,8 @@
 
 /* ── data model ───────────────────────────────────────────────────────── */
 
-typedef struct {
+typedef struct
+{
     uint8_t id;
     uint8_t hour;   /* 0-23                                 */
     uint8_t minute; /* 0-59                                 */
@@ -36,7 +37,7 @@ static const char *DAY_NAMES[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun
 
 /* ── NVS persistence ──────────────────────────────────────────────────── */
 
-static void save_jobs(void)
+static void save_jobs (void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
@@ -63,7 +64,7 @@ static void save_jobs(void)
     nvs_close(h);
 }
 
-static void load_jobs(void)
+static void load_jobs (void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
@@ -92,7 +93,7 @@ static void load_jobs(void)
 
 /* ── day helpers ──────────────────────────────────────────────────────── */
 
-static uint8_t parse_days(const char *str)
+static uint8_t parse_days (const char *str)
 {
     if (!str || str[0] == '\0' || strcmp(str, "*") == 0)
         return 0x7F; /* every day */
@@ -125,7 +126,7 @@ static uint8_t parse_days(const char *str)
     return mask ? mask : 0x7F;
 }
 
-static void format_days(uint8_t days, char *out, size_t len)
+static void format_days (uint8_t days, char *out, size_t len)
 {
     if (days == 0x7F)
     {
@@ -146,7 +147,7 @@ static void format_days(uint8_t days, char *out, size_t len)
 
 /* ── scheduler task ───────────────────────────────────────────────────── */
 
-static void job_check_task(void *arg)
+static void job_check_task (void *arg)
 {
     while (1)
     {
@@ -192,7 +193,7 @@ static void job_check_task(void *arg)
 
 /* ── bot command handlers ─────────────────────────────────────────────── */
 
-static void cmd_addjob(int64_t chat_id, const char *args)
+static void cmd_addjob (int64_t chat_id, const char *args)
 {
     if (s_job_count >= MAX_JOBS)
     {
@@ -205,12 +206,12 @@ static void cmd_addjob(int64_t chat_id, const char *args)
 
     if (sscanf(args, "%d:%d %199[^\n]", &hour, &minute, rest) < 3 || rest[0] == '\0')
     {
-        telegram_bot_send_message(
-            chat_id, "Usage: /addjob HH:MM [days] /command [args]\n"
-                     "Examples:\n"
-                     "  /addjob 08:30 /status\n"
-                     "  /addjob 22:00 Mon,Fri /status\n"
-                     "  /addjob 12:00 * /reboot");
+        telegram_bot_send_message(chat_id,
+                                  "Usage: /addjob HH:MM [days] /command [args]\n"
+                                  "Examples:\n"
+                                  "  /addjob 08:30 /status\n"
+                                  "  /addjob 22:00 Mon,Fri /status\n"
+                                  "  /addjob 12:00 * /reboot");
         return;
     }
 
@@ -259,12 +260,18 @@ static void cmd_addjob(int64_t chat_id, const char *args)
     format_days(days, dfmt, sizeof(dfmt));
 
     char reply[384];
-    snprintf(reply, sizeof(reply), "Job #%d added: %02d:%02d %s -> %s", job->id, hour, minute,
-             dfmt, cmd);
+    snprintf(reply,
+             sizeof(reply),
+             "Job #%d added: %02d:%02d %s -> %s",
+             job->id,
+             hour,
+             minute,
+             dfmt,
+             cmd);
     telegram_bot_send_message(chat_id, reply);
 }
 
-static void cmd_listjobs(int64_t chat_id, const char *args)
+static void cmd_listjobs (int64_t chat_id, const char *args)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_job_count == 0)
@@ -280,15 +287,21 @@ static void cmd_listjobs(int64_t chat_id, const char *args)
     {
         char dfmt[64];
         format_days(s_jobs[i].days, dfmt, sizeof(dfmt));
-        off += snprintf(buf + off, sizeof(buf) - off, "#%d  %02d:%02d  %s  %s\n", s_jobs[i].id,
-                        s_jobs[i].hour, s_jobs[i].minute, dfmt, s_jobs[i].command);
+        off += snprintf(buf + off,
+                        sizeof(buf) - off,
+                        "#%d  %02d:%02d  %s  %s\n",
+                        s_jobs[i].id,
+                        s_jobs[i].hour,
+                        s_jobs[i].minute,
+                        dfmt,
+                        s_jobs[i].command);
     }
     xSemaphoreGive(s_mutex);
 
     telegram_bot_send_message(chat_id, buf);
 }
 
-static void cmd_deletejob(int64_t chat_id, const char *args)
+static void cmd_deletejob (int64_t chat_id, const char *args)
 {
     int id = atoi(args);
     if (id <= 0)
@@ -318,7 +331,7 @@ static void cmd_deletejob(int64_t chat_id, const char *args)
     telegram_bot_send_message(chat_id, "Job not found.");
 }
 
-static void cmd_runjob(int64_t chat_id, const char *args)
+static void cmd_runjob (int64_t chat_id, const char *args)
 {
     int id = atoi(args);
     if (id <= 0)
@@ -353,7 +366,7 @@ static void cmd_runjob(int64_t chat_id, const char *args)
 
 /* ── init ─────────────────────────────────────────────────────────────── */
 
-void timed_jobs_init(void)
+void timed_jobs_init (void)
 {
     s_mutex = xSemaphoreCreateMutex();
     load_jobs();
