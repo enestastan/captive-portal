@@ -13,7 +13,7 @@
 				"espressif.esp-idf-extension",
 				"espressif.esp-idf-web",
 				"mhutchie.git-graph",
-				"ms-vscode.cmake-tools",
+				"ms-vscode.cpptools-extension-pack",
 				"twxs.cmake",
 				"anthropic.claude-code"
 			]
