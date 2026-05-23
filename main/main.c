@@ -6,6 +6,8 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "http/http_server.h"
+#include "intercom/intercom.h"
+#include "mqtt/mqtt_broker.h"
 #include "nvs_flash.h"
 #include "telegram/telegram_bot.h"
 #include "wifi/wifi_manager.h"
@@ -75,8 +77,12 @@ void app_main (void)
     sntp_sync_init();
 
     // start Telegram bot and register features
+    mqtt_broker_start();
+    intercom_init();
+
     telegram_bot_init();
     builtins_init();
+    intercom_cmds_init();
     timed_jobs_init();
     telegram_bot_start();
 

@@ -4,5 +4,11 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.16)
 
+# Load sdkconfig.defaults.local (gitignored) on top of sdkconfig.defaults if present.
+# This is where per-machine secrets live
+if(EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.local")
+    list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.defaults.local")
+endif()
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(captive-portal)

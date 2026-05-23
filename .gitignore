@@ -1,6 +1,6 @@
 build
 sdkconfig
-sdkconfig.local
+sdkconfig.defaults.local
 sdkconfig.old
 managed_components
 .claude

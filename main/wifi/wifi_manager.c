@@ -171,14 +171,27 @@ void wifi_manager_start_sta (void)
     nvs_get_str(h, "pass", pass, &pass_len);
     nvs_close(h);
 
+    /* APSTA: keep intercom AP up so the NodeMCU can always connect */
+    esp_netif_create_default_wifi_ap();
     esp_netif_create_default_wifi_sta();
 
+    /* Intercom AP — NodeMCU connects here; credentials must match firmware */
+    wifi_config_t ap_cfg = {0};
+    strlcpy((char *)ap_cfg.ap.ssid,     CONFIG_INTERCOM_AP_SSID, sizeof(ap_cfg.ap.ssid));
+    strlcpy((char *)ap_cfg.ap.password, CONFIG_INTERCOM_AP_PASS, sizeof(ap_cfg.ap.password));
+    ap_cfg.ap.ssid_len      = strlen(CONFIG_INTERCOM_AP_SSID);
+    ap_cfg.ap.max_connection = 4;
+    ap_cfg.ap.channel        = 6;
+    ap_cfg.ap.authmode       = strlen(CONFIG_INTERCOM_AP_PASS) > 0
+                                ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+
     wifi_config_t sta_config = {0};
-    strlcpy((char *)sta_config.sta.ssid, ssid, sizeof(sta_config.sta.ssid));
+    strlcpy((char *)sta_config.sta.ssid,     ssid, sizeof(sta_config.sta.ssid));
     strlcpy((char *)sta_config.sta.password, pass, sizeof(sta_config.sta.password));
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP,  &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
     ESP_ERROR_CHECK(esp_wifi_start());
-    ESP_LOGI(TAG, "STA started, connecting to: %s", ssid);
+    ESP_LOGI(TAG, "APSTA started — intercom AP: %s, STA: %s", CONFIG_INTERCOM_AP_SSID, ssid);
 }

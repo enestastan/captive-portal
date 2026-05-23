@@ -7,6 +7,8 @@ idf_component_register(
         "telegram/telegram_bot.c"
         "features/builtins.c"
         "features/timed_jobs.c"
+        "mqtt/mqtt_broker.c"
+        "intercom/intercom.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
@@ -23,6 +25,7 @@ idf_component_register(
         mdns
         nvs_flash
         cjson
+        lwip                # BSD socket API for MQTT broker
 )
 
 # embed HTML files into the binary
