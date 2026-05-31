@@ -37,11 +37,12 @@ static void on_ring (const char *topic, const char *payload, int plen)
 static void on_status (const char *topic, const char *payload, int plen)
 {
     (void)topic;
-    char msg[80] = {0};
-    int n = plen < (int)sizeof(msg) - 1 ? plen : (int)sizeof(msg) - 1;
-    memcpy(msg, payload, n);
+    char *msg = malloc(plen + 1);
+    memcpy(msg, payload, plen);
+    msg[plen] = '\0';
     ESP_LOGI(TAG, "Intercom status: %s", msg);
     telegram_bot_send_default(msg);
+    free(msg);
 }
 
 /* ── Telegram command handlers ────────────────────────────────────────────── */
