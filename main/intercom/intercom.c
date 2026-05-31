@@ -14,16 +14,20 @@ static void on_ring (const char *topic, const char *payload, int plen)
 {
     (void)topic;
     const char *door = "unknown";
+    int addr = -1;
     cJSON *j = cJSON_ParseWithLength(payload, plen);
     if (j)
     {
         cJSON *d = cJSON_GetObjectItem(j, "door");
         if (cJSON_IsString(d))
             door = d->valuestring;
+        d = cJSON_GetObjectItem(j, "addr");
+        if (cJSON_IsNumber(d))
+            addr = d->valueint;
     }
 
     char msg[128];
-    snprintf(msg, sizeof(msg), "Doorbell! Someone is at the %s door.", door);
+    snprintf(msg, sizeof(msg), "Doorbell — Address: %d (%s door)", addr, door);
     telegram_bot_send_default(msg);
     ESP_LOGI(TAG, "Ring: %s door", door);
     if (j)
