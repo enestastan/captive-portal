@@ -63,6 +63,66 @@ static const char KB_SCHEDULER[] =
     "]}";
 
 
+/* ── dynamic job-list keyboard ────────────────────────────────────────── */
+
+static void show_job_keyboard (int64_t chat_id,
+                               int64_t message_id,
+                               const char *cb_id,
+                               bool is_delete)
+{
+    timed_job_snapshot_t jobs[TIMED_JOBS_MAX];
+    int n = timed_jobs_snapshot(jobs, TIMED_JOBS_MAX);
+
+    if (n == 0)
+    {
+        telegram_bot_edit_message(chat_id, message_id, "No scheduled jobs.", KB_SCHEDULER);
+        telegram_bot_ack_answer(cb_id);
+        return;
+    }
+
+    cJSON *rows = cJSON_CreateArray();
+    for (int i = 0; i < n; i++)
+    {
+        char label[150], cb_data[48];
+        snprintf(label,
+                 sizeof(label),
+                 "#%d  %02d:%02d  %s",
+                 jobs[i].id,
+                 jobs[i].hour,
+                 jobs[i].minute,
+                 jobs[i].command);
+        snprintf(cb_data,
+                 sizeof(cb_data),
+                 "cmd:/%s %d",
+                 is_delete ? "deletejob" : "runjob",
+                 jobs[i].id);
+
+        cJSON *btn = cJSON_CreateObject();
+        cJSON_AddStringToObject(btn, "text", label);
+        cJSON_AddStringToObject(btn, "callback_data", cb_data);
+        cJSON *row = cJSON_CreateArray();
+        cJSON_AddItemToArray(row, btn);
+        cJSON_AddItemToArray(rows, row);
+    }
+
+    cJSON *back_btn = cJSON_CreateObject();
+    cJSON_AddStringToObject(back_btn, "text", "Back");
+    cJSON_AddStringToObject(back_btn, "callback_data", "menu:scheduler");
+    cJSON *back_row = cJSON_CreateArray();
+    cJSON_AddItemToArray(back_row, back_btn);
+    cJSON_AddItemToArray(rows, back_row);
+
+    cJSON *kb = cJSON_CreateObject();
+    cJSON_AddItemToObject(kb, "inline_keyboard", rows);
+    char *kb_json = cJSON_PrintUnformatted(kb);
+    cJSON_Delete(kb);
+
+    const char *title = is_delete ? "Select job to delete:" : "Select job to run now:";
+    telegram_bot_edit_message(chat_id, message_id, title, kb_json);
+    free(kb_json);
+    telegram_bot_ack_answer(cb_id);
+}
+
 /* ── /help ────────────────────────────────────────────────────────────── */
 
 static void cmd_help (int64_t chat_id, const char *args)
