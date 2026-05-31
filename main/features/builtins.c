@@ -2,6 +2,7 @@
 #include "telegram/telegram_bot.h"
 #include "wifi/wifi_manager.h"
 
+#include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -16,24 +17,127 @@
 
 #define TAG "builtins"
 
+/* ── static menu keyboards ────────────────────────────────────────────── */
+
+static const char KB_TOP[] =
+    "{\"inline_keyboard\":["
+    "[{\"text\":\"Intercom\",\"callback_data\":\"menu:intercom\"}],"
+    "[{\"text\":\"Main Device\",\"callback_data\":\"menu:main\"}],"
+    "[{\"text\":\"Scheduler\",\"callback_data\":\"menu:scheduler\"}],"
+    "[{\"text\":\"List commands\",\"callback_data\":\"cmd:/listcommands\"}],"
+    "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
+    "]}";
+
+static const char KB_INTERCOM[] =
+    "{\"inline_keyboard\":["
+    "[{\"text\":\"Open door\",\"callback_data\":\"cmd:/opendoor\"}],"
+    "[{\"text\":\"Show history\",\"callback_data\":\"cmd:/history\"}],"
+    "[{\"text\":\"Set mode\",\"callback_data\":\"menu:mode\"}],"
+    "[{\"text\":\"Back\",\"callback_data\":\"menu:top\"}],"
+    "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
+    "]}";
+
+static const char KB_MODE[] = "{\"inline_keyboard\":["
+                              "[{\"text\":\"Notify me only\",\"callback_data\":\"cmd:/mode me\"}],"
+                              "[{\"text\":\"Notify all\",\"callback_data\":\"cmd:/mode all\"}],"
+                              "[{\"text\":\"Back\",\"callback_data\":\"menu:intercom\"}]"
+                              "]}";
+
+static const char KB_MAIN[] = "{\"inline_keyboard\":["
+                              "[{\"text\":\"Device status\",\"callback_data\":\"cmd:/status\"}],"
+                              "[{\"text\":\"Reboot device\",\"callback_data\":\"cmd:/reboot\"}],"
+                              "[{\"text\":\"Reset WiFi\",\"callback_data\":\"cmd:/resetwifi\"}],"
+                              "[{\"text\":\"Back\",\"callback_data\":\"menu:top\"}],"
+                              "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
+                              "]}";
+
+static const char KB_SCHEDULER[] =
+    "{\"inline_keyboard\":["
+    "[{\"text\":\"Add job\",\"callback_data\":\"prompt:addjob\"}],"
+    "[{\"text\":\"List jobs\",\"callback_data\":\"cmd:/listjobs\"}],"
+    "[{\"text\":\"Delete job\",\"callback_data\":\"menu:deletejob\"}],"
+    "[{\"text\":\"Run job now\",\"callback_data\":\"menu:runjob\"}],"
+    "[{\"text\":\"Back\",\"callback_data\":\"menu:top\"}],"
+    "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
+    "]}";
+
+
 /* ── /help ────────────────────────────────────────────────────────────── */
 
 static void cmd_help (int64_t chat_id, const char *args)
 {
-    const bot_command_t *cmds;
-    int count = telegram_bot_get_commands(&cmds);
+    telegram_bot_send_message_kb(chat_id, "Select a category:", KB_TOP);
+}
 
-    char buf[1024];
-    int off = snprintf(buf, sizeof(buf), "Available commands:\n\n");
-    for (int i = 0; i < count && off < (int)sizeof(buf) - 80; i++)
+/* ── /listcommands ────────────────────────────────────────────────────── */
+
+static void cmd_listcommands (int64_t chat_id, const char *args)
+{
+    static const char list[] = "Available commands:\n"
+                               "\n"
+                               "Intercom\n"
+                               "  /opendoor — Open door\n"
+                               "  /history — Show ring history\n"
+                               "  /mode — Set notification mode\n"
+                               "\n"
+                               "Main Device\n"
+                               "  /status — Device status\n"
+                               "  /reboot — Reboot device\n"
+                               "  /resetwifi — Reset WiFi credentials\n"
+                               "\n"
+                               "Scheduler\n"
+                               "  /addjob — Schedule a command\n"
+                               "  /listjobs — List scheduled jobs\n"
+                               "  /deletejob — Remove a job\n"
+                               "  /runjob — Run a job immediately";
+    telegram_bot_send_message(chat_id, list);
+}
+
+/* ── inline keyboard callbacks ────────────────────────────────────────── */
+
+static void on_menu_callback (int64_t chat_id,
+                              int64_t message_id,
+                              const char *cb_id,
+                              const char *data)
+{
+    if (strcmp(data, "deletejob") == 0 || strcmp(data, "runjob") == 0)
     {
-        off += snprintf(buf + off,
-                        sizeof(buf) - off,
-                        "%s — %s\n",
-                        cmds[i].command,
-                        cmds[i].description);
+        // show_job_keyboard(chat_id, message_id, cb_id, strcmp(data, "deletejob") == 0);
+        return; /* answer_callback handled inside */
     }
-    telegram_bot_send_message(chat_id, buf);
+
+    if (strcmp(data, "intercom") == 0)
+        telegram_bot_edit_message(chat_id, message_id, "Intercom commands:", KB_INTERCOM);
+    else if (strcmp(data, "mode") == 0)
+        telegram_bot_edit_message(chat_id, message_id, "Who should be notified?", KB_MODE);
+    else if (strcmp(data, "main") == 0)
+        telegram_bot_edit_message(chat_id, message_id, "Main device commands:", KB_MAIN);
+    else if (strcmp(data, "scheduler") == 0)
+        telegram_bot_edit_message(chat_id, message_id, "Scheduler:", KB_SCHEDULER);
+    else /* "top" or unknown */
+        telegram_bot_edit_message(chat_id, message_id, "Select a category:", KB_TOP);
+
+    telegram_bot_ack_answer(cb_id);
+}
+
+static void on_cmd_callback (int64_t chat_id,
+                             int64_t message_id,
+                             const char *cb_id,
+                             const char *data)
+{
+    (void)message_id;
+    telegram_bot_ack_answer(cb_id);
+    telegram_bot_dispatch_cmd(data);
+}
+
+static void on_close_callback (int64_t chat_id,
+                               int64_t message_id,
+                               const char *cb_id,
+                               const char *data)
+{
+    (void)data;
+    telegram_bot_ack_answer(cb_id);
+    telegram_bot_delete_message(chat_id, message_id);
 }
 
 /* ── /status ──────────────────────────────────────────────────────────── */
@@ -118,11 +222,20 @@ static void cmd_resetwifi (int64_t chat_id, const char *args)
 
 void builtins_init (void)
 {
-    telegram_bot_register_command("/help", "Show available commands", cmd_help);
+    telegram_bot_register_command("/help", "Show command menu", cmd_help);
+    telegram_bot_register_command("/listcommands",
+                                  "List all commands by category",
+                                  cmd_listcommands);
     telegram_bot_register_command("/status",
                                   "Device status (uptime, heap, WiFi, time)",
                                   cmd_status);
     telegram_bot_register_command("/reboot", "Reboot the device", cmd_reboot);
     telegram_bot_register_command("/resetwifi", "Clear WiFi credentials and reboot", cmd_resetwifi);
+
+    telegram_bot_register_callback("menu:", on_menu_callback);
+    telegram_bot_register_callback("cmd:", on_cmd_callback);
+    // telegram_bot_register_callback("prompt:", on_prompt_callback);
+    telegram_bot_register_callback("close:", on_close_callback);
+
     ESP_LOGI(TAG, "Built-in commands registered");
 }

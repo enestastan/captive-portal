@@ -187,7 +187,7 @@ static void job_check_task (void *arg)
 
         /* dispatch outside the lock (may do HTTPS calls) */
         for (int i = 0; i < run_count; i++)
-            telegram_bot_dispatch(run[i]);
+            telegram_bot_dispatch_cmd(run[i]);
     }
 }
 
@@ -361,7 +361,7 @@ static void cmd_runjob (int64_t chat_id, const char *args)
     char reply[160];
     snprintf(reply, sizeof(reply), "Running job #%d: %s", id, cmd);
     telegram_bot_send_message(chat_id, reply);
-    telegram_bot_dispatch(cmd);
+    telegram_bot_dispatch_cmd(cmd);
 }
 
 /* ── init ─────────────────────────────────────────────────────────────── */

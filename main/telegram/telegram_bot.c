@@ -9,15 +9,32 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TAG          "telegram"
-#define MAX_COMMANDS 32
-#define RESP_BUF_CAP 4096
-#define API_URL_FMT  "https://api.telegram.org/bot%s/%s"
-#define NVS_NS       "telegram"
-#define NVS_KEY_OFF  "offset"
+#define TAG           "telegram"
+#define MAX_COMMANDS  32
+#define MAX_CALLBACKS 8
+#define RESP_BUF_CAP  4096
+#define API_URL_FMT   "https://api.telegram.org/bot%s/%s"
+#define NVS_NS        "telegram"
+#define NVS_KEY_OFF   "offset"
+
+typedef struct
+{
+    const char *prefix;
+    bot_callback_handler_t handler;
+} callback_entry_t;
+
+typedef struct
+{
+    int64_t chat_id;
+    int64_t message_id;
+    char command[32];
+} pending_reply_t;
 
 static bot_command_t s_commands[MAX_COMMANDS];
 static int s_cmd_count = 0;
+static callback_entry_t s_callbacks[MAX_CALLBACKS];
+static int s_cb_count = 0;
+static pending_reply_t s_pending = {0};
 static int64_t s_chat_id = 0;
 static TaskHandle_t s_poll_task = NULL;
 
@@ -107,7 +124,7 @@ static cJSON *api_call (const char *method, const char *body, int timeout_ms)
 
 /* ── command dispatch ─────────────────────────────────────────────────── */
 
-static void dispatch (int64_t chat_id, const char *text)
+static void dispatch_command (int64_t chat_id, const char *text)
 {
     if (!text || text[0] != '/')
         return;
@@ -148,6 +165,27 @@ static void dispatch (int64_t chat_id, const char *text)
              "Unknown command: %s\nUse /help to see available commands.",
              cmd);
     telegram_bot_send_message(chat_id, reply);
+}
+
+/* ── callback query dispatch ──────────────────────────────────────────── */
+
+static void dispatch_callback (int64_t chat_id,
+                               int64_t message_id,
+                               const char *cb_id,
+                               const char *data)
+{
+    for (int i = 0; i < s_cb_count; i++)
+    {
+        size_t plen = strlen(s_callbacks[i].prefix);
+        if (strncmp(data, s_callbacks[i].prefix, plen) == 0)
+        {
+            s_callbacks[i].handler(chat_id, message_id, cb_id, data + plen);
+            return;
+        }
+    }
+
+    /* no handler — still must acknowledge to dismiss the spinner */
+    telegram_bot_ack_answer(cb_id);
 }
 
 /* ── update-offset persistence ────────────────────────────────────────── */
@@ -222,25 +260,86 @@ static void poll_task (void *arg)
                 }
             }
 
+            /* ── text message ─────────────────────────────────────────── */
             cJSON *msg = cJSON_GetObjectItem(update, "message");
-            if (!msg)
-                continue;
-            cJSON *chat = cJSON_GetObjectItem(msg, "chat");
-            cJSON *text = cJSON_GetObjectItem(msg, "text");
-            if (!chat || !text)
-                continue;
-
-            int64_t chat_id = (int64_t)cJSON_GetObjectItem(chat, "id")->valuedouble;
-
-            /* authorisation check */
-            if (s_chat_id != 0 && chat_id != s_chat_id)
+            if (msg)
             {
-                ESP_LOGW(TAG, "Ignored chat %lld (authorised: %lld)", chat_id, s_chat_id);
-                continue;
+                cJSON *chat = cJSON_GetObjectItem(msg, "chat");
+                cJSON *text = cJSON_GetObjectItem(msg, "text");
+                if (chat && text)
+                {
+                    int64_t chat_id = (int64_t)cJSON_GetObjectItem(chat, "id")->valuedouble;
+                    if (s_chat_id != 0 && chat_id != s_chat_id)
+                    {
+                        ESP_LOGW(TAG, "Ignored chat %lld (authorised: %lld)", chat_id, s_chat_id);
+                    }
+                    else
+                    {
+                        ESP_LOGI(TAG, "Msg from %lld: %s", chat_id, text->valuestring);
+
+                        /* check for a pending Force Reply response */
+                        bool handled = false;
+                        if (s_pending.chat_id == chat_id)
+                        {
+                            cJSON *reply_to = cJSON_GetObjectItem(msg, "reply_to_message");
+                            if (reply_to)
+                            {
+                                cJSON *rto_mid = cJSON_GetObjectItem(reply_to, "message_id");
+                                if (rto_mid &&
+                                    (int64_t)rto_mid->valuedouble == s_pending.message_id)
+                                {
+                                    char cmd_line[192];
+                                    snprintf(cmd_line,
+                                             sizeof(cmd_line),
+                                             "%s %s",
+                                             s_pending.command,
+                                             text->valuestring);
+                                    s_pending.chat_id = 0; /* clear */
+                                    dispatch_command(chat_id, cmd_line);
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if (!handled)
+                            dispatch_command(chat_id, text->valuestring);
+                    }
+                }
             }
 
-            ESP_LOGI(TAG, "Msg from %lld: %s", chat_id, text->valuestring);
-            dispatch(chat_id, text->valuestring);
+            /* ── inline button press ──────────────────────────────────── */
+            cJSON *cbq = cJSON_GetObjectItem(update, "callback_query");
+            if (cbq)
+            {
+                cJSON *cbq_id = cJSON_GetObjectItem(cbq, "id");
+                cJSON *cbq_data = cJSON_GetObjectItem(cbq, "data");
+                cJSON *cbq_msg = cJSON_GetObjectItem(cbq, "message");
+                if (cbq_id && cbq_data && cbq_msg)
+                {
+                    cJSON *cbq_chat = cJSON_GetObjectItem(cbq_msg, "chat");
+                    cJSON *cbq_mid = cJSON_GetObjectItem(cbq_msg, "message_id");
+                    if (cbq_chat && cbq_mid)
+                    {
+                        int64_t cb_chat_id =
+                            (int64_t)cJSON_GetObjectItem(cbq_chat, "id")->valuedouble;
+                        int64_t cb_msg_id = (int64_t)cbq_mid->valuedouble;
+                        if (s_chat_id != 0 && cb_chat_id != s_chat_id)
+                        {
+                            ESP_LOGW(TAG, "Ignored callback from chat %lld", cb_chat_id);
+                        }
+                        else
+                        {
+                            ESP_LOGI(TAG,
+                                     "Callback from %lld: %s",
+                                     cb_chat_id,
+                                     cbq_data->valuestring);
+                            dispatch_callback(cb_chat_id,
+                                              cb_msg_id,
+                                              cbq_id->valuestring,
+                                              cbq_data->valuestring);
+                        }
+                    }
+                }
+            }
         }
 
         cJSON_Delete(resp);
@@ -279,6 +378,17 @@ void telegram_bot_start (void)
     xTaskCreate(poll_task, "tg_poll", 10240, NULL, 5, &s_poll_task);
 }
 
+void telegram_bot_register_callback (const char *prefix, bot_callback_handler_t handler)
+{
+    if (s_cb_count >= MAX_CALLBACKS)
+    {
+        ESP_LOGW(TAG, "Callback table full, cannot register prefix '%s'", prefix);
+        return;
+    }
+    s_callbacks[s_cb_count++] = (callback_entry_t){.prefix = prefix, .handler = handler};
+    ESP_LOGI(TAG, "Registered callback prefix '%s'", prefix);
+}
+
 void telegram_bot_send_message (int64_t chat_id, const char *text)
 {
     cJSON *body = cJSON_CreateObject();
@@ -294,14 +404,135 @@ void telegram_bot_send_message (int64_t chat_id, const char *text)
     free(json);
 }
 
+void telegram_bot_send_message_kb (int64_t chat_id, const char *text, const char *keyboard_json)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
+    cJSON_AddStringToObject(body, "text", text);
+    if (keyboard_json)
+    {
+        cJSON *kb = cJSON_Parse(keyboard_json);
+        if (kb)
+            cJSON_AddItemToObject(body, "reply_markup", kb);
+    }
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+
+    cJSON *resp = api_call("sendMessage", json, 10000);
+    if (resp)
+        cJSON_Delete(resp);
+    free(json);
+}
+
+void telegram_bot_edit_message (int64_t chat_id,
+                                int64_t message_id,
+                                const char *text,
+                                const char *keyboard_json)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
+    cJSON_AddNumberToObject(body, "message_id", (double)message_id);
+    cJSON_AddStringToObject(body, "text", text);
+    if (keyboard_json)
+    {
+        cJSON *kb = cJSON_Parse(keyboard_json);
+        if (kb)
+            cJSON_AddItemToObject(body, "reply_markup", kb);
+    }
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+
+    cJSON *resp = api_call("editMessageText", json, 10000);
+    if (resp)
+        cJSON_Delete(resp);
+    free(json);
+}
+
+void telegram_bot_ack_answer (const char *callback_query_id)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "callback_query_id", callback_query_id);
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+
+    cJSON *resp = api_call("answerCallbackQuery", json, 5000);
+    if (resp)
+        cJSON_Delete(resp);
+    free(json);
+}
+
+void telegram_bot_delete_message (int64_t chat_id, int64_t message_id)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
+    cJSON_AddNumberToObject(body, "message_id", (double)message_id);
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+
+    cJSON *resp = api_call("deleteMessage", json, 5000);
+    if (resp)
+        cJSON_Delete(resp);
+    free(json);
+}
+
+int64_t telegram_bot_send_force_reply (int64_t chat_id, const char *prompt)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
+    cJSON_AddStringToObject(body, "text", prompt);
+
+    cJSON *markup = cJSON_CreateObject();
+    cJSON_AddTrueToObject(markup, "force_reply");
+    cJSON_AddTrueToObject(markup, "selective");
+    cJSON_AddItemToObject(body, "reply_markup", markup);
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+
+    cJSON *resp = api_call("sendMessage", json, 10000);
+    free(json);
+
+    int64_t msg_id = -1;
+    if (resp)
+    {
+        cJSON *result = cJSON_GetObjectItem(resp, "result");
+        if (result)
+        {
+            cJSON *mid = cJSON_GetObjectItem(result, "message_id");
+            if (mid)
+                msg_id = (int64_t)mid->valuedouble;
+        }
+        cJSON_Delete(resp);
+    }
+    return msg_id;
+}
+
+void telegram_bot_set_pending_reply (int64_t chat_id,
+                                     int64_t prompt_message_id,
+                                     const char *command)
+{
+    s_pending.chat_id = chat_id;
+    s_pending.message_id = prompt_message_id;
+    strlcpy(s_pending.command, command, sizeof(s_pending.command));
+    ESP_LOGI(TAG,
+             "Pending reply set: chat=%lld msg=%lld cmd=%s",
+             chat_id,
+             prompt_message_id,
+             command);
+}
+
 void telegram_bot_send_default (const char *text)
 {
     telegram_bot_send_message(s_chat_id, text);
 }
 
-void telegram_bot_dispatch (const char *command_line)
+void telegram_bot_dispatch_cmd (const char *command_line)
 {
-    dispatch(s_chat_id, command_line);
+    dispatch_command(s_chat_id, command_line);
 }
 
 int telegram_bot_get_commands (const bot_command_t **out)
