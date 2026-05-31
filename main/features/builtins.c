@@ -1,4 +1,5 @@
 #include "builtins.h"
+#include "features/timed_jobs.h"
 #include "telegram/telegram_bot.h"
 #include "wifi/wifi_manager.h"
 
@@ -102,7 +103,7 @@ static void on_menu_callback (int64_t chat_id,
 {
     if (strcmp(data, "deletejob") == 0 || strcmp(data, "runjob") == 0)
     {
-        // show_job_keyboard(chat_id, message_id, cb_id, strcmp(data, "deletejob") == 0);
+        show_job_keyboard(chat_id, message_id, cb_id, strcmp(data, "deletejob") == 0);
         return; /* answer_callback handled inside */
     }
 
@@ -128,6 +129,31 @@ static void on_cmd_callback (int64_t chat_id,
     (void)message_id;
     telegram_bot_ack_answer(cb_id);
     telegram_bot_dispatch_cmd(data);
+}
+
+static void on_prompt_callback (int64_t chat_id,
+                                int64_t message_id,
+                                const char *cb_id,
+                                const char *data)
+{
+    (void)message_id;
+    telegram_bot_ack_answer(cb_id);
+
+    if (strcmp(data, "addjob") == 0)
+    {
+        int64_t prompt_id =
+            telegram_bot_send_force_reply(chat_id,
+                                          "Enter job details and I will schedule it.\n"
+                                          "\n"
+                                          "Format: HH:MM [days] /command\n"
+                                          "\n"
+                                          "Examples:\n"
+                                          "  08:30 /status\n"
+                                          "  22:00 Mon,Fri /status\n"
+                                          "  12:00 * /reboot");
+        if (prompt_id > 0)
+            telegram_bot_set_pending_reply(chat_id, prompt_id, "/addjob");
+    }
 }
 
 static void on_close_callback (int64_t chat_id,
@@ -234,7 +260,7 @@ void builtins_init (void)
 
     telegram_bot_register_callback("menu:", on_menu_callback);
     telegram_bot_register_callback("cmd:", on_cmd_callback);
-    // telegram_bot_register_callback("prompt:", on_prompt_callback);
+    telegram_bot_register_callback("prompt:", on_prompt_callback);
     telegram_bot_register_callback("close:", on_close_callback);
 
     ESP_LOGI(TAG, "Built-in commands registered");

@@ -13,8 +13,8 @@
 
 #define TAG      "timed_jobs"
 #define NVS_NS   "jobs"
-#define MAX_JOBS 16
-#define CMD_LEN  128
+#define MAX_JOBS TIMED_JOBS_MAX
+#define CMD_LEN  TIMED_JOB_CMD_LEN
 
 /* ── data model ───────────────────────────────────────────────────────── */
 
@@ -362,6 +362,24 @@ static void cmd_runjob (int64_t chat_id, const char *args)
     snprintf(reply, sizeof(reply), "Running job #%d: %s", id, cmd);
     telegram_bot_send_message(chat_id, reply);
     telegram_bot_dispatch_cmd(cmd);
+}
+
+/* ── public read API ──────────────────────────────────────────────────── */
+
+int timed_jobs_snapshot (timed_job_snapshot_t *out, int max)
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    int n = s_job_count < max ? s_job_count : max;
+    for (int i = 0; i < n; i++)
+    {
+        out[i].id = s_jobs[i].id;
+        out[i].hour = s_jobs[i].hour;
+        out[i].minute = s_jobs[i].minute;
+        out[i].days = s_jobs[i].days;
+        strlcpy(out[i].command, s_jobs[i].command, TIMED_JOB_CMD_LEN);
+    }
+    xSemaphoreGive(s_mutex);
+    return n;
 }
 
 /* ── init ─────────────────────────────────────────────────────────────── */
