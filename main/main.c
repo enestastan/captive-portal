@@ -1,3 +1,4 @@
+#include "device_monitor.h"
 #include "esp_log.h"
 #include "esp_sntp.h"
 #include "features/builtins.h"
@@ -85,6 +86,8 @@ void app_main (void)
     intercom_cmds_init();
     timed_jobs_init();
     telegram_bot_start();
+
+    device_monitor_init();
 
     // mark app valid for OTA rollback safety
     // esp_ota_mark_app_valid_cancel_rollback();

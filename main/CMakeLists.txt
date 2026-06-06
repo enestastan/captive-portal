@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
+        "device_monitor.c"
         "wifi/wifi_manager.c"
         "http/http_server.c"
         "dns/dns_server.c"

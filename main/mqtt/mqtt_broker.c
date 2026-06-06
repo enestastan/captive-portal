@@ -11,7 +11,6 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include <errno.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define TAG            "mqtt_broker"
@@ -49,6 +48,7 @@ static sub_t s_subs[MAX_SUBS];
 static local_sub_t s_local[MAX_LOCAL_SUBS];
 static int s_local_cnt = 0;
 static SemaphoreHandle_t s_lock;
+static mqtt_client_event_cb_t s_client_event_cb = NULL;
 
 /* ── helpers ──────────────────────────────────────────────────────────────── */
 
@@ -182,7 +182,9 @@ static int alloc_client (int fd)
 
 static void free_client (int idx)
 {
+    char id[32];
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    strlcpy(id, s_clients[idx].id, sizeof(id));
     close(s_clients[idx].fd);
     s_clients[idx].active = false;
     for (int i = 0; i < MAX_SUBS; i++)
@@ -190,6 +192,8 @@ static void free_client (int idx)
             s_subs[i].client_idx = -1;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "Client [%d] disconnected", idx);
+    if (s_client_event_cb && id[0])
+        s_client_event_cb(id, false);
 }
 
 /* ── CONNECT handler ──────────────────────────────────────────────────────── */
@@ -226,6 +230,8 @@ static bool handle_connect (int fd, int idx, const uint8_t *buf, int len)
     uint8_t ack[] = {0x20, 0x02, 0x00, 0x00}; /* CONNACK, accepted, no session */
     send(fd, ack, 4, 0);
     ESP_LOGI(TAG, "Client [%d] CONNECT id='%s'", idx, cid);
+    if (s_client_event_cb && cid[0])
+        s_client_event_cb(cid, true);
     return true;
 }
 
@@ -441,6 +447,11 @@ void mqtt_broker_start (void)
 void mqtt_broker_publish_local (const char *topic, const char *payload, int plen)
 {
     route_publish(-1, topic, (const uint8_t *)payload, plen);
+}
+
+void mqtt_broker_set_client_event_cb (mqtt_client_event_cb_t cb)
+{
+    s_client_event_cb = cb;
 }
 
 void mqtt_broker_subscribe_local (const char *topic, mqtt_local_cb_t cb)
