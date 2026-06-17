@@ -50,13 +50,13 @@ app_main()
 
 ### Components
 
-- **`main/wifi/wifi_manager.c`** — AP/STA lifecycle and NVS credential storage (`wifi` namespace, keys `ssid`/`pass`). After STA connects, keeps the intercom AP running in AP+STA mode (SSID/pass from `CONFIG_INTERCOM_AP_SSID` / `CONFIG_INTERCOM_AP_PASS`). Constants `AP_SSID`, `AP_PASS`, `MAX_RETRIES` are at the top of this file.
+- **`main/wifi/wifi_manager.c`** — AP/STA lifecycle and NVS credential storage (`wifi` namespace, keys `ssid`/`pass`). After STA connects, keeps the intercom AP running in AP+STA mode (SSID/pass from `CONFIG_INTERCOM_AP_SSID` / `CONFIG_INTERCOM_AP_PASS`). Constants `AP_SSID`, `AP_PASS`, `MAX_RETRIES` are at the top of this file. **Note:** the intercom NodeMCU now joins the home WiFi directly (not this AP) and reaches the broker via mDNS; the AP remains only for the captive-portal provisioning flow.
 
 - **`main/dns/dns_server.c`** — Minimal UDP DNS server on port 53. Runs in its own FreeRTOS task. Answers **every** query with `192.168.4.1` to trigger captive portal detection on iOS, Android, Windows, and macOS.
 
 - **`main/http/http_server.c`** — Two server modes sharing one file:
   - **Portal mode**: `GET /`, `GET /api/scan`, `POST /api/connect`, plus 404 catch-all redirect (triggers OS captive portal popups)
-  - **Main mode**: `GET /`, `GET /api/status` (JSON with uptime/heap/temp/network/firmware), `POST /api/reboot`, `POST /api/reset-wifi`. Also initializes mDNS as `mydevice.local` and starts the temperature sensor.
+  - **Main mode**: `GET /`, `GET /api/status` (JSON with uptime/heap/temp/network/firmware), `POST /api/reboot`, `POST /api/reset-wifi`. Also initializes mDNS as `mydevice.local` (advertising `_http._tcp` on 80 and `_mqtt._tcp` on 1883 so the NodeMCU can discover the broker) and starts the temperature sensor.
 
 - **`main/www/`** — HTML assets embedded into the firmware binary via `target_add_binary_data()` in `main/CMakeLists.txt`. `index.html` is the setup form; `home.html` is the status dashboard (dark-themed, auto-refreshes every 5s).
 

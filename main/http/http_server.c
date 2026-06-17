@@ -343,6 +343,9 @@ void http_server_start_mydev (void)
     mdns_hostname_set("mydevice");
     mdns_instance_name_set("My ESP32 Device");
     mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    // advertise the MQTT broker so the intercom NodeMCU can discover it by
+    // service over the home LAN (resilient to this device's IP changing)
+    mdns_service_add(NULL, "_mqtt", "_tcp", 1883, NULL, 0);
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     httpd_start(&server, &config);
