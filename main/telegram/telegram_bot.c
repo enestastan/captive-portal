@@ -13,6 +13,7 @@
 #define MAX_COMMANDS  32
 #define MAX_CALLBACKS 8
 #define RESP_BUF_CAP  4096
+#define STARTUP_MSG_CAP 512
 #define API_URL_FMT   "https://api.telegram.org/bot%s/%s"
 #define NVS_NS        "telegram"
 #define NVS_KEY_OFF   "offset"
@@ -37,6 +38,7 @@ static int s_cb_count = 0;
 static pending_reply_t s_pending = {0};
 static int64_t s_chat_id = 0;
 static TaskHandle_t s_poll_task = NULL;
+static char s_startup_msg[STARTUP_MSG_CAP] = {0};
 
 /* ── HTTP helper ──────────────────────────────────────────────────────── */
 
@@ -222,6 +224,14 @@ static void poll_task (void *arg)
 
     ESP_LOGI(TAG, "Long-polling started (timeout=%ds)", poll_s);
 
+    /* emit the one-shot boot/reset status here — the poll task has enough
+       stack for the TLS handshake that app_main lacks */
+    if (s_startup_msg[0] != '\0')
+    {
+        telegram_bot_send_default(s_startup_msg);
+        s_startup_msg[0] = '\0';
+    }
+
     while (1)
     {
         snprintf(method,
@@ -352,6 +362,11 @@ void telegram_bot_init (void)
 {
     s_chat_id = strtoll(CONFIG_TELEGRAM_CHAT_ID, NULL, 10);
     ESP_LOGI(TAG, "Bot init — chat_id=%lld", s_chat_id);
+}
+
+void telegram_bot_set_startup_message (const char *text)
+{
+    strlcpy(s_startup_msg, text, sizeof(s_startup_msg));
 }
 
 void telegram_bot_register_command (const char *command,

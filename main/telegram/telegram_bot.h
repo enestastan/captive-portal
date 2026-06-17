@@ -46,6 +46,12 @@ void telegram_bot_send_message (int64_t chat_id, const char *text);
 /* Send to the default (configured) chat ID. */
 void telegram_bot_send_default (const char *text);
 
+/* Queue a one-shot message sent automatically to the default chat once the
+   polling task starts (e.g. a boot/reset status report).  This runs inside the
+   poll task, which has enough stack for the TLS handshake — unlike app_main.
+   The string is copied; call before telegram_bot_start(). */
+void telegram_bot_set_startup_message (const char *text);
+
 /* Send a message with an inline keyboard.
    |keyboard_json| must be a valid JSON string for the reply_markup field,
    e.g. "{\"inline_keyboard\":[[{\"text\":\"OK\",\"callback_data\":\"ok\"}]]}". */

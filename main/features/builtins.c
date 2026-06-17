@@ -12,11 +12,18 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-#define TAG "builtins"
+#define TAG            "builtins"
+#define NVS_NS_SYS     "system"
+#define NVS_KEY_RSTCNT "rstcnt"
+
+/* reset count + reason, captured once at boot (see builtins_init) */
+static uint32_t s_reset_count = 0;
+static esp_reset_reason_t s_reset_reason = ESP_RST_UNKNOWN;
 
 /* ── static menu keyboards ────────────────────────────────────────────── */
 
@@ -228,7 +235,39 @@ static void on_close_callback (int64_t chat_id,
 
 /* ── /status ──────────────────────────────────────────────────────────── */
 
-static void cmd_status (int64_t chat_id, const char *args)
+/* mirrors ESP.getResetReason() on the NodeMCU side */
+static const char *reset_reason_str (esp_reset_reason_t reason)
+{
+    switch (reason)
+    {
+    case ESP_RST_POWERON:
+        return "Power on";
+    case ESP_RST_EXT:
+        return "External reset";
+    case ESP_RST_SW:
+        return "Software reset";
+    case ESP_RST_PANIC:
+        return "Exception/panic";
+    case ESP_RST_INT_WDT:
+        return "Interrupt watchdog";
+    case ESP_RST_TASK_WDT:
+        return "Task watchdog";
+    case ESP_RST_WDT:
+        return "Other watchdog";
+    case ESP_RST_DEEPSLEEP:
+        return "Deep sleep wake";
+    case ESP_RST_BROWNOUT:
+        return "Brownout";
+    case ESP_RST_SDIO:
+        return "SDIO reset";
+    default:
+        return "Unknown";
+    }
+}
+
+/* Build the device status report.  Shared by the /status command and the
+   boot-time status message so both show identical information. */
+static void build_status (char *buf, size_t cap)
 {
     int64_t up = esp_timer_get_time() / 1000000;
     uint32_t heap = esp_get_free_heap_size();
@@ -262,15 +301,15 @@ static void cmd_status (int64_t chat_id, const char *args)
     if (t.tm_year + 1900 >= 2024)
         strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &t);
 
-    char buf[512];
     snprintf(buf,
-             sizeof(buf),
+             cap,
              "Device Status\n"
              "Uptime: %lldh %lldm %llds\n"
              "Free heap: %lu bytes\n"
              "WiFi: %s (%d dBm)\n"
              "IP: %s\n"
              "Time: %s\n"
+             "Resets: %lu (%s)\n"
              "Firmware: %s",
              up / 3600,
              (up % 3600) / 60,
@@ -280,8 +319,15 @@ static void cmd_status (int64_t chat_id, const char *args)
              rssi,
              ip,
              ts,
+             (unsigned long)s_reset_count,
+             reset_reason_str(s_reset_reason),
              desc->version);
+}
 
+static void cmd_status (int64_t chat_id, const char *args)
+{
+    char buf[512];
+    build_status(buf, sizeof(buf));
     telegram_bot_send_message(chat_id, buf);
 }
 
@@ -304,10 +350,44 @@ static void cmd_resetwifi (int64_t chat_id, const char *args)
     esp_restart();
 }
 
+/* ── reset counter (persisted in NVS) ─────────────────────────────────── */
+
+static uint32_t bump_reset_count (void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_SYS, NVS_READWRITE, &h) != ESP_OK)
+    {
+        ESP_LOGW(TAG, "NVS open failed — reset count unavailable");
+        return 0;
+    }
+
+    uint32_t count = 0;
+    nvs_get_u32(h, NVS_KEY_RSTCNT, &count); /* stays 0 if key absent */
+    count++;
+    nvs_set_u32(h, NVS_KEY_RSTCNT, count);
+    nvs_commit(h);
+    nvs_close(h);
+    return count;
+}
+
 /* ── registration ─────────────────────────────────────────────────────── */
 
 void builtins_init (void)
 {
+    /* capture reset reason + bump the persistent reset counter once at boot */
+    s_reset_reason = esp_reset_reason();
+    s_reset_count = bump_reset_count();
+    ESP_LOGI(TAG,
+             "Boot: reset #%lu (%s)",
+             (unsigned long)s_reset_count,
+             reset_reason_str(s_reset_reason));
+
+    /* queue the same status text as a boot message; the bot's poll task sends
+       it once started (app_main lacks the stack for the TLS handshake) */
+    char status[512];
+    build_status(status, sizeof(status));
+    telegram_bot_set_startup_message(status);
+
     telegram_bot_register_command("/help", "Show command menu", cmd_help);
     telegram_bot_register_command("/listcommands",
                                   "List all commands by category",
