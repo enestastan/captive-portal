@@ -41,6 +41,7 @@ static const char KB_INTERCOM[] =
     "[{\"text\":\"Open door\",\"callback_data\":\"cmd:/opendoor\"}],"
     "[{\"text\":\"Show history\",\"callback_data\":\"cmd:/history\"}],"
     "[{\"text\":\"Set mode\",\"callback_data\":\"menu:mode\"}],"
+    "[{\"text\":\"Reboot controller\",\"callback_data\":\"cmd:/resetintercom\"}],"
     "[{\"text\":\"Back\",\"callback_data\":\"menu:top\"}],"
     "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
     "]}";
@@ -147,6 +148,7 @@ static void cmd_listcommands (int64_t chat_id, const char *args)
                                "  /opendoor — Open door\n"
                                "  /history — Show ring history\n"
                                "  /mode — Set notification mode\n"
+                               "  /resetintercom — Reboot the controller\n"
                                "\n"
                                "Main Device\n"
                                "  /status — Device status\n"

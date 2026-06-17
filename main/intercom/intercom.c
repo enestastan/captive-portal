@@ -52,23 +52,25 @@ static void cmd_door_open (int64_t chat_id, const char *args)
     (void)args;
     mqtt_broker_publish_local("intercom/open", "1", 1);
     ESP_LOGI(TAG, "Door open triggered");
-    telegram_bot_send_message(chat_id, "Door open command sent.");
 }
 
 static void cmd_history (int64_t chat_id, const char *args)
 {
     /* args: "building" or "garden" (default: building) */
     mqtt_broker_publish_local("intercom/history", "1", 1);
-    telegram_bot_send_message(chat_id, "History enabled.");
 }
 
 static void cmd_mode (int64_t chat_id, const char *args)
 {
     const char *mode = (args && args[0]) ? args : "me";
     mqtt_broker_publish_local("intercom/mode", mode, strlen(mode));
-    char msg[48];
-    snprintf(msg, sizeof(msg), "Notification mode set to: %s", mode);
-    telegram_bot_send_message(chat_id, msg);
+}
+
+static void cmd_reset (int64_t chat_id, const char *args)
+{
+    (void)args;
+    mqtt_broker_publish_local("intercom/reset", "1", 1);
+    ESP_LOGI(TAG, "Intercom reset triggered");
 }
 
 /* ── public API ───────────────────────────────────────────────────────────── */
@@ -85,5 +87,6 @@ void intercom_cmds_init (void)
     telegram_bot_register_command("/opendoor", "Trigger door open", cmd_door_open);
     telegram_bot_register_command("/history", "Show buffer history", cmd_history);
     telegram_bot_register_command("/mode", "Set intercom mode: me, all", cmd_mode);
+    telegram_bot_register_command("/resetintercom", "Reboot the intercom controller", cmd_reset);
     ESP_LOGI(TAG, "Intercom commands registered");
 }
