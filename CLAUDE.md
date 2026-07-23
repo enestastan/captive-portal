@@ -67,6 +67,7 @@ app_main()
   - `/history` — publishes `intercom/history` → `"1"`
   - `/mode` — publishes `intercom/mode` → `"1"`
   - `/resetintercom` — publishes `intercom/reset` → `"1"` (reboots the NodeMCU)
+  - `/autoopendoor [minutes]` — auto-answers doorbell rings for a window (default 60 min; `0` cancels). While active, an `intercom/ring` triggers a retry loop that republishes `intercom/open` (after a ~1.5 s settle, then every 3 s, up to 10 tries) until `intercom/status` reports `open pressed for addr: <addr>` matching the ringing address. Retries run on an `esp_timer` (non-blocking); gives up with a Telegram alert after max tries. An `auto_addr_allowed()` stub is in place for a future per-address allow-list.
 
 - **`main/telegram/telegram_bot.c`** — Telegram Bot API client using long-polling (`getUpdates`). Single authorized chat ID from `CONFIG_TELEGRAM_CHAT_ID`. Update offset persisted in NVS (`telegram` namespace, key `offset`) to survive reboots. Public API:
   - `telegram_bot_init()` — must call before registering commands
