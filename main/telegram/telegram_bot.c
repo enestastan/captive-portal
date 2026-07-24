@@ -4,6 +4,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs.h"
 #include <stdlib.h>
@@ -17,6 +18,15 @@
 #define API_URL_FMT   "https://api.telegram.org/bot%s/%s"
 #define NVS_NS        "telegram"
 #define NVS_KEY_OFF   "offset"
+
+/* Outbound message queue. Notification-style sends (send_message/send_default)
+   are invoked from arbitrary task contexts — the MQTT broker client task, the
+   esp_timer task, etc. — whose stacks are far too small for a TLS handshake
+   (~8-10 KB). Enqueue the text and let one dedicated sender task with an
+   adequate stack own all the HTTPS. */
+#define OUTBOX_DEPTH       16
+#define SENDER_STACK       10240
+#define OUTBOX_TEXT_CAP    1024
 
 typedef struct
 {
@@ -39,6 +49,19 @@ static pending_reply_t s_pending = {0};
 static int64_t s_chat_id = 0;
 static TaskHandle_t s_poll_task = NULL;
 static char s_startup_msg[STARTUP_MSG_CAP] = {0};
+
+typedef struct
+{
+    int64_t chat_id;
+    char *text; /* heap-allocated; sender task frees */
+} outbox_msg_t;
+
+static QueueHandle_t s_outbox = NULL;
+/* Outstanding messages: incremented before enqueue, decremented after the send
+   completes. Lets telegram_bot_flush() wait for true drain (queued + in-flight). */
+static volatile int s_outbox_pending = 0;
+
+static void sender_task (void *arg);
 
 /* ── HTTP helper ──────────────────────────────────────────────────────── */
 
@@ -224,8 +247,8 @@ static void poll_task (void *arg)
 
     ESP_LOGI(TAG, "Long-polling started (timeout=%ds)", poll_s);
 
-    /* emit the one-shot boot/reset status here — the poll task has enough
-       stack for the TLS handshake that app_main lacks */
+    /* emit the one-shot boot/reset status — queued to the sender task, which
+       owns the TLS handshake that app_main's stack could not accommodate */
     if (s_startup_msg[0] != '\0')
     {
         telegram_bot_send_default(s_startup_msg);
@@ -361,6 +384,13 @@ static void poll_task (void *arg)
 void telegram_bot_init (void)
 {
     s_chat_id = strtoll(CONFIG_TELEGRAM_CHAT_ID, NULL, 10);
+
+    s_outbox = xQueueCreate(OUTBOX_DEPTH, sizeof(outbox_msg_t));
+    if (s_outbox)
+        xTaskCreate(sender_task, "tg_send", SENDER_STACK, NULL, 5, NULL);
+    else
+        ESP_LOGE(TAG, "Failed to create outbox queue — sends will run inline");
+
     ESP_LOGI(TAG, "Bot init — chat_id=%lld", s_chat_id);
 }
 
@@ -404,7 +434,9 @@ void telegram_bot_register_callback (const char *prefix, bot_callback_handler_t 
     ESP_LOGI(TAG, "Registered callback prefix '%s'", prefix);
 }
 
-void telegram_bot_send_message (int64_t chat_id, const char *text)
+/* Perform the actual sendMessage HTTPS call. Runs only on the sender task
+   (or the poll task), both of which have enough stack for the TLS handshake. */
+static void send_message_sync (int64_t chat_id, const char *text)
 {
     cJSON *body = cJSON_CreateObject();
     cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
@@ -417,6 +449,66 @@ void telegram_bot_send_message (int64_t chat_id, const char *text)
     if (resp)
         cJSON_Delete(resp);
     free(json);
+}
+
+/* Drains the outbox, performing each TLS send on its own generous stack. */
+static void sender_task (void *arg)
+{
+    (void)arg;
+    outbox_msg_t m;
+    while (1)
+    {
+        if (xQueueReceive(s_outbox, &m, portMAX_DELAY) == pdTRUE)
+        {
+            send_message_sync(m.chat_id, m.text);
+            free(m.text);
+            __atomic_sub_fetch(&s_outbox_pending, 1, __ATOMIC_SEQ_CST);
+        }
+    }
+}
+
+void telegram_bot_send_message (int64_t chat_id, const char *text)
+{
+    if (!text)
+        return;
+
+    /* Before the sender task exists (early boot) send inline — only reached
+       from the app_main call chain, never from a small-stack context. */
+    if (!s_outbox)
+    {
+        send_message_sync(chat_id, text);
+        return;
+    }
+
+    outbox_msg_t m = {.chat_id = chat_id, .text = strndup(text, OUTBOX_TEXT_CAP)};
+    if (!m.text)
+    {
+        ESP_LOGW(TAG, "outbox: strndup failed, dropping message");
+        return;
+    }
+    __atomic_add_fetch(&s_outbox_pending, 1, __ATOMIC_SEQ_CST);
+    if (xQueueSend(s_outbox, &m, 0) != pdTRUE)
+    {
+        ESP_LOGW(TAG, "outbox full, dropping message");
+        __atomic_sub_fetch(&s_outbox_pending, 1, __ATOMIC_SEQ_CST);
+        free(m.text);
+    }
+}
+
+/* Block until all queued/in-flight messages have been sent, or |timeout_ms|
+   elapses. Returns true if the outbox drained. Call before esp_restart() so
+   confirmations aren't lost. Must not be called from the sender task itself. */
+bool telegram_bot_flush (int timeout_ms)
+{
+    int waited = 0;
+    while (__atomic_load_n(&s_outbox_pending, __ATOMIC_SEQ_CST) > 0)
+    {
+        if (waited >= timeout_ms)
+            return false;
+        vTaskDelay(pdMS_TO_TICKS(50));
+        waited += 50;
+    }
+    return true;
 }
 
 void telegram_bot_send_message_kb (int64_t chat_id, const char *text, const char *keyboard_json)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* ── command handler signature ────────────────────────────────────────── */
@@ -45,6 +46,10 @@ void telegram_bot_send_message (int64_t chat_id, const char *text);
 
 /* Send to the default (configured) chat ID. */
 void telegram_bot_send_default (const char *text);
+
+/* Block until all queued/in-flight messages are sent, or |timeout_ms| elapses.
+   Returns true if the outbox drained. Call before esp_restart(). */
+bool telegram_bot_flush (int timeout_ms);
 
 /* Queue a one-shot message sent automatically to the default chat once the
    polling task starts (e.g. a boot/reset status report).  This runs inside the

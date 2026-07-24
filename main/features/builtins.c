@@ -338,7 +338,7 @@ static void cmd_status (int64_t chat_id, const char *args)
 static void cmd_reboot (int64_t chat_id, const char *args)
 {
     telegram_bot_send_message(chat_id, "Rebooting...");
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    telegram_bot_flush(3000); /* ensure the confirmation is sent before restart */
     esp_restart();
 }
 
@@ -347,8 +347,8 @@ static void cmd_reboot (int64_t chat_id, const char *args)
 static void cmd_resetwifi (int64_t chat_id, const char *args)
 {
     telegram_bot_send_message(chat_id, "Clearing WiFi credentials and rebooting...");
+    telegram_bot_flush(3000); /* ensure the confirmation is sent before restart */
     wifi_manager_clear_credentials();
-    vTaskDelay(pdMS_TO_TICKS(1000));
     esp_restart();
 }
 
