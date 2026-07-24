@@ -121,17 +121,16 @@ static void on_ring (const char *topic, const char *payload, int plen)
 static void on_status (const char *topic, const char *payload, int plen)
 {
     (void)topic;
-    char *msg = malloc(plen + 1);
-    memcpy(msg, payload, plen);
-    msg[plen] = '\0';
-    ESP_LOGI(TAG, "Intercom status: %s", msg);
-    telegram_bot_send_default(msg);
+    (void)plen;
+    /* payload is NUL-terminated by route_publish, so use it as a C string. */
+    ESP_LOGI(TAG, "Intercom status: %s", payload);
+    telegram_bot_send_default(payload);
 
     /* Stop the auto-open retry loop once the device confirms the open press.
        Match on addr; accept an addr-less ack as a fallback. */
     if (s_pending_addr >= 0)
     {
-        int ack = parse_open_ack_addr(msg);
+        int ack = parse_open_ack_addr(payload);
         if (ack != -2 && (ack < 0 || ack == s_pending_addr))
         {
             esp_timer_stop(s_retry_timer);
@@ -139,7 +138,6 @@ static void on_status (const char *topic, const char *payload, int plen)
             s_pending_addr = -1;
         }
     }
-    free(msg);
 }
 
 /* ── Telegram command handlers ────────────────────────────────────────────── */

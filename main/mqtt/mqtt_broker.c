@@ -150,7 +150,8 @@ static void route_publish (int src_fd, const char *topic, const uint8_t *payload
     for (int i = 0; i < nfd; i++)
         send(fds[i], pkt, pkt_len, 0);
 
-    /* null-terminate payload for string callbacks */
+    /* Local callbacks receive a NUL-terminated payload (contract relied upon by
+       subscribers so they can treat it as a C string without copying). */
     char pay_str[plen + 1];
     memcpy(pay_str, payload, plen);
     pay_str[plen] = '\0';
