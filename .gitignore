@@ -4,3 +4,6 @@ sdkconfig.defaults.local
 sdkconfig.old
 managed_components
 .claude
+
+# Google service-account private key — secret, machine-local
+main/certs/google_sa_key.pem

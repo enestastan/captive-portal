@@ -2,9 +2,17 @@
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 
-# flash
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+# *.googleapis.com terminates its chain with GTS Root R4 cross-signed by the
+# original "GlobalSign Root CA", which Mozilla has dropped (the bundle carries
+# only GlobalSign R3/R6). The bundle normally looks up the *issuer* of the last
+# chain certificate, finds nothing, and fails — even though GTS Root R4 itself
+# is trusted. This makes it also accept the final certificate as a root.
+# Costs ~700 bytes of heap.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+
+# flash — the module carries a 16 MB chip (GD25Q128, detected via esptool flash_id)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 
 # partition table
 CONFIG_PARTITION_TABLE_CUSTOM=y

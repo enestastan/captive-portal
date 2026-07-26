@@ -30,6 +30,7 @@ static esp_reset_reason_t s_reset_reason = ESP_RST_UNKNOWN;
 static const char KB_TOP[] =
     "{\"inline_keyboard\":["
     "[{\"text\":\"Intercom\",\"callback_data\":\"menu:intercom\"}],"
+    "[{\"text\":\"Budget\",\"callback_data\":\"menu:budget\"}],"
     "[{\"text\":\"Main Device\",\"callback_data\":\"menu:main\"}],"
     "[{\"text\":\"Scheduler\",\"callback_data\":\"menu:scheduler\"}],"
     "[{\"text\":\"List commands\",\"callback_data\":\"cmd:/listcommands\"}],"
@@ -39,6 +40,7 @@ static const char KB_TOP[] =
 static const char KB_INTERCOM[] =
     "{\"inline_keyboard\":["
     "[{\"text\":\"Open door\",\"callback_data\":\"cmd:/opendoor\"}],"
+    "[{\"text\":\"Auto-open door\",\"callback_data\":\"menu:autoopen\"}],"
     "[{\"text\":\"Show history\",\"callback_data\":\"cmd:/history\"}],"
     "[{\"text\":\"Set mode\",\"callback_data\":\"menu:mode\"}],"
     "[{\"text\":\"Reboot controller\",\"callback_data\":\"cmd:/resetintercom\"}],"
@@ -51,6 +53,27 @@ static const char KB_MODE[] = "{\"inline_keyboard\":["
                               "[{\"text\":\"Notify all\",\"callback_data\":\"cmd:/mode all\"}],"
                               "[{\"text\":\"Back\",\"callback_data\":\"menu:intercom\"}]"
                               "]}";
+
+static const char KB_BUDGET[] =
+    "{\"inline_keyboard\":["
+    "[{\"text\":\"Budget summary\",\"callback_data\":\"cmd:/budget\"}],"
+    "[{\"text\":\"Get remaining target\",\"callback_data\":\"cmd:/gettarget\"}],"
+    "[{\"text\":\"Set remaining target\",\"callback_data\":\"prompt:settarget\"}],"
+    "[{\"text\":\"Update gold/EUR rates\",\"callback_data\":\"cmd:/updategold\"}],"
+    "[{\"text\":\"Back\",\"callback_data\":\"menu:top\"}],"
+    "[{\"text\":\"Close\",\"callback_data\":\"close:\"}]"
+    "]}";
+
+/* Presets rather than a free-text prompt: /autoopendoor takes minutes, and the
+   handler treats 0 as "cancel". */
+static const char KB_AUTOOPEN[] =
+    "{\"inline_keyboard\":["
+    "[{\"text\":\"30 minutes\",\"callback_data\":\"cmd:/autoopendoor 30\"}],"
+    "[{\"text\":\"1 hour\",\"callback_data\":\"cmd:/autoopendoor 60\"}],"
+    "[{\"text\":\"2 hours\",\"callback_data\":\"cmd:/autoopendoor 120\"}],"
+    "[{\"text\":\"Turn off\",\"callback_data\":\"cmd:/autoopendoor 0\"}],"
+    "[{\"text\":\"Back\",\"callback_data\":\"menu:intercom\"}]"
+    "]}";
 
 static const char KB_MAIN[] = "{\"inline_keyboard\":["
                               "[{\"text\":\"Device status\",\"callback_data\":\"cmd:/status\"}],"
@@ -146,9 +169,17 @@ static void cmd_listcommands (int64_t chat_id, const char *args)
                                "\n"
                                "Intercom\n"
                                "  /opendoor — Open door\n"
+                               "  /autoopendoor [min] — Auto-answer rings "
+                               "(default 60, 0 = off)\n"
                                "  /history — Show ring history\n"
                                "  /mode — Set notification mode\n"
                                "  /resetintercom — Reboot the controller\n"
+                               "\n"
+                               "Budget\n"
+                               "  /budget — Monthly budget summary\n"
+                               "  /gettarget — Show the remaining target\n"
+                               "  /settarget <amount> — Set the remaining target\n"
+                               "  /updategold — Refresh gold/EUR rates in the sheet\n"
                                "\n"
                                "Main Device\n"
                                "  /status — Device status\n"
@@ -178,8 +209,15 @@ static void on_menu_callback (int64_t chat_id,
 
     if (strcmp(data, "intercom") == 0)
         telegram_bot_edit_message(chat_id, message_id, "Intercom commands:", KB_INTERCOM);
+    else if (strcmp(data, "budget") == 0)
+        telegram_bot_edit_message(chat_id, message_id, "Budget:", KB_BUDGET);
     else if (strcmp(data, "mode") == 0)
         telegram_bot_edit_message(chat_id, message_id, "Who should be notified?", KB_MODE);
+    else if (strcmp(data, "autoopen") == 0)
+        telegram_bot_edit_message(chat_id,
+                                  message_id,
+                                  "Auto-answer rings for how long?",
+                                  KB_AUTOOPEN);
     else if (strcmp(data, "main") == 0)
         telegram_bot_edit_message(chat_id, message_id, "Main device commands:", KB_MAIN);
     else if (strcmp(data, "scheduler") == 0)
@@ -222,6 +260,20 @@ static void on_prompt_callback (int64_t chat_id,
                                           "  12:00 * /reboot");
         if (prompt_id > 0)
             telegram_bot_set_pending_reply(chat_id, prompt_id, "/addjob");
+    }
+    else if (strcmp(data, "settarget") == 0)
+    {
+        int64_t prompt_id =
+            telegram_bot_send_force_reply(chat_id,
+                                          "Enter the new remaining target in ₺.\n"
+                                          "\n"
+                                          "Examples:\n"
+                                          "  12500\n"
+                                          "  12500,75\n"
+                                          "\n"
+                                          "Do not use thousands separators.");
+        if (prompt_id > 0)
+            telegram_bot_set_pending_reply(chat_id, prompt_id, "/settarget");
     }
 }
 

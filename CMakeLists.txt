@@ -5,7 +5,10 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Load sdkconfig.defaults.local (gitignored) on top of sdkconfig.defaults if present.
-# This is where per-machine secrets live
+# This is where per-machine secrets live.
+# Name sdkconfig.defaults explicitly: IDF only falls back to it when
+# SDKCONFIG_DEFAULTS is unset, so appending alone would silently drop it.
+set(SDKCONFIG_DEFAULTS "sdkconfig.defaults")
 if(EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults.local")
     list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.defaults.local")
 endif()

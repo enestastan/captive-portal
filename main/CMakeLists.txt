@@ -10,6 +10,10 @@ idf_component_register(
         "features/timed_jobs.c"
         "mqtt/mqtt_broker.c"
         "intercom/intercom.c"
+        "net/https_client.c"
+        "google/google_auth.c"
+        "google/gsheets.c"
+        "features/budget.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
@@ -23,6 +27,7 @@ idf_component_register(
         esp_http_server
         esp_http_client     # HTTPS calls to Telegram API
         esp-tls             # TLS + certificate bundle
+        mbedtls             # RS256 JWT signing for the Google service account
         mdns
         nvs_flash
         cjson
@@ -32,3 +37,11 @@ idf_component_register(
 # embed HTML files into the binary
 target_add_binary_data(${COMPONENT_TARGET} "www/index.html" TEXT)
 target_add_binary_data(${COMPONENT_TARGET} "www/home.html"  TEXT)
+
+# Google service-account private key (gitignored — see certs/README.md)
+if(NOT EXISTS "${COMPONENT_DIR}/certs/google_sa_key.pem")
+    message(FATAL_ERROR
+        "main/certs/google_sa_key.pem is missing. "
+        "Extract it from the service-account JSON — see main/certs/README.md.")
+endif()
+target_add_binary_data(${COMPONENT_TARGET} "certs/google_sa_key.pem" TEXT)

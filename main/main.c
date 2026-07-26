@@ -1,6 +1,7 @@
 #include "device_monitor.h"
 #include "esp_log.h"
 #include "esp_sntp.h"
+#include "features/budget.h"
 #include "features/builtins.h"
 #include "features/timed_jobs.h"
 #include "freertos/FreeRTOS.h"
@@ -85,6 +86,7 @@ void app_main (void)
     builtins_init();
     intercom_cmds_init();
     timed_jobs_init();
+    budget_init(); // after timed_jobs_init — it seeds the daily budget jobs
     telegram_bot_start();
 
     device_monitor_init();

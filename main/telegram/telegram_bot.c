@@ -594,7 +594,11 @@ int64_t telegram_bot_send_force_reply (int64_t chat_id, const char *prompt)
 
     cJSON *markup = cJSON_CreateObject();
     cJSON_AddTrueToObject(markup, "force_reply");
-    cJSON_AddTrueToObject(markup, "selective");
+    /* No "selective": it only targets users @mentioned in the text or the
+       sender of a message being replied to. This prompt is neither, so in a
+       group chat selective would target nobody and the reply bar would never
+       open. Omitting it forces the prompt for everyone, which is what the
+       /addjob and /settarget flows need. */
     cJSON_AddItemToObject(body, "reply_markup", markup);
 
     char *json = cJSON_PrintUnformatted(body);

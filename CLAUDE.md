@@ -45,6 +45,7 @@ app_main()
                        builtins_init()            ← /help /status /reboot /resetwifi
                        intercom_cmds_init()       ← /opendoor /history /mode
                        timed_jobs_init()          ← /addjob /listjobs /deletejob /runjob
+                       budget_init()              ← /budget /gettarget /settarget /updategold
                        telegram_bot_start()       ← starts long-polling FreeRTOS task
 ```
 
@@ -69,7 +70,7 @@ app_main()
   - `/resetintercom` — publishes `intercom/reset` → `"1"` (reboots the NodeMCU)
   - `/autoopendoor [minutes]` — auto-answers doorbell rings for a window (default 60 min; `0` cancels). While active, an `intercom/ring` triggers a retry loop that republishes `intercom/open` (after a ~1.5 s settle, then every 3 s, up to 10 tries) until `intercom/status` reports `open pressed for addr: <addr>` matching the ringing address. Retries run on an `esp_timer` (non-blocking); gives up with a Telegram alert after max tries. An `auto_addr_allowed()` stub is in place for a future per-address allow-list.
 
-- **`main/telegram/telegram_bot.c`** — Telegram Bot API client using long-polling (`getUpdates`). Single authorized chat ID from `CONFIG_TELEGRAM_CHAT_ID`. Update offset persisted in NVS (`telegram` namespace, key `offset`) to survive reboots. Public API:
+- **`main/telegram/telegram_bot.c`** — Telegram Bot API client using long-polling (`getUpdates`). Single authorized chat ID from `CONFIG_TELEGRAM_CHAT_ID` — currently a group, so authorization is per-chat, not per-user: every group member can run every command. Group IDs are negative, and `dispatch_command()` strips the `@botname` suffix Telegram appends to commands sent in groups. Update offset persisted in NVS (`telegram` namespace, key `offset`) to survive reboots. Public API:
   - `telegram_bot_init()` — must call before registering commands
   - `telegram_bot_register_command(cmd, desc, handler)` — registers a slash command (max 32)
   - `telegram_bot_start()` — spawns `tg_poll` FreeRTOS task (10 KB stack)
@@ -90,6 +91,23 @@ app_main()
   - `/deletejob <id>` — remove a job by ID
   - `/runjob <id>` — execute a job immediately
 
+- **`main/net/https_client.c`** — Small HTTPS helper (`https_perform()`) used by the Google and metal-price clients. Collects the response into a heap buffer that grows as data arrives, rather than the Telegram client's fixed 4 KB. Also provides `https_url_encode()`, needed because Sheets A1 ranges carry `!` and UTF-8 sheet names.
+
+- **`main/google/google_auth.c`** — Google service-account authentication (JWT-bearer, RFC 7523). Signs an RS256 JWT with the embedded private key and exchanges it at `oauth2.googleapis.com/token` for an access token, cached in RAM until 2 min before expiry. **Note: mbedTLS 4.x** — `mbedtls_pk_parse_key()`/`mbedtls_pk_sign()` no longer take RNG callbacks and `sha256.h` is gone (use `mbedtls_md()`); `psa_crypto_init()` must be called explicitly since esp-tls does not.
+
+- **`main/google/gsheets.c`** — Sheets API v4 client over `spreadsheets.values`: `gsheets_batch_get()` / `gsheets_batch_update()`, cell accessors, `gsheets_column_by_name()` (header lookup, mirroring the Apps Script), `gsheets_serial_to_ymd()` (Sheets serial dates, days since 1899-12-30) and `gsheets_col_letters()`. Reads use `UNFORMATTED` for dates (serial numbers, locale-free) and `FORMATTED` for display values. Writes use `valueInputOption=RAW` with JSON numbers, since `USER_ENTERED` would reinterpret decimals against the sheet's Turkish locale.
+
+- **`main/features/budget.c`** — Port of the Apps Script budget bot. All spreadsheet work runs on a dedicated 16 KB worker task, because a TLS handshake plus an RSA-2048 signature overflows the poll task's stack — same rationale as the Telegram outbox. The statement row is the one dated **one month ahead** (credit-card convention, as in the original); the resolved row and column indices are cached. Commands:
+  - `/budget` — summary (daily limit, target, days left, remaining); also what the seeded daily job fires. Replies to the invoking chat, which for a scheduled run is the authorized chat.
+  - `/gettarget` / `/settarget <amount>` — read/write "Kalan Hedefi". `/settarget` rejects thousands separators, which are ambiguous against the Turkish decimal comma.
+  - `/updategold` — one metalpriceapi call for both rates (the Apps Script made two); writes gram gold (`TRY per ounce / 31.1034768 − CONFIG_GOLD_MARGIN_TRY`) and EUR to the `Yatırım` sheet.
+
+  Seeds two daily timed jobs on first boot via `timed_jobs_seed_once()`, which records the fact in NVS so a later `/deletejob` is not undone on the next boot.
+
+### Secrets
+
+The service-account private key lives in **`main/certs/google_sa_key.pem`** — gitignored, embedded by `main/CMakeLists.txt`, and the build fails with instructions if it is absent (see `main/certs/README.md`). Everything else secret goes in `sdkconfig.defaults.local`.
+
 ### Kconfig options (`idf.py menuconfig`)
 
 Under **Telegram Bot**:
@@ -97,6 +115,12 @@ Under **Telegram Bot**:
 - `CONFIG_TELEGRAM_CHAT_ID` — only messages from this chat ID are processed
 - `CONFIG_TELEGRAM_POLL_TIMEOUT` — long-poll timeout in seconds (default 30, range 5–60)
 - `CONFIG_TIMEZONE` — POSIX timezone string (e.g. `TRT-3`, `CET-1CEST`, `UTC-0`)
+
+Under **Google Sheets**: `CONFIG_GOOGLE_SA_CLIENT_EMAIL`, `CONFIG_GOOGLE_SA_SCOPE`, `CONFIG_GOOGLE_SPREADSHEET_ID`.
+
+Under **Budget**: sheet/column/cell names (`CONFIG_BUDGET_SHEET`, `CONFIG_BUDGET_COL_TARGET`, `CONFIG_BUDGET_CELL_PER_DAY`, `CONFIG_INVEST_CELL_GOLD`, …), `CONFIG_METALPRICE_API_KEY`, `CONFIG_GOLD_MARGIN_TRY`, and the seeded job times `CONFIG_BUDGET_SUMMARY_TIME` / `CONFIG_GOLD_UPDATE_TIME`.
+
+> `sdkconfig.defaults` must be named explicitly in the root `CMakeLists.txt` — IDF only falls back to it when `SDKCONFIG_DEFAULTS` is unset, so appending `sdkconfig.defaults.local` alone silently drops it (and with it the custom partition table and timezone).
 
 ### Dependencies
 
@@ -106,10 +130,12 @@ Declared in `main/idf_component.yml`, locked in `dependencies.lock`:
 
 ### Flash partition layout
 
-Defined in `parittions.csv`:
+The module carries a **16 MB** flash chip (confirmed via `esptool.py flash_id`). Defined in `parittions.csv`:
 - NVS at 0x9000 (24 KB) — credentials, Telegram offset, timed jobs
-- Factory app at 0x12000 (1500 KB)
-- OTA slots `ota_0` / `ota_1` (1500 KB each) — OTA-capable layout
+- Factory app at 0x20000 (2 MB)
+- OTA slots `ota_0` / `ota_1` (2 MB each) — OTA-capable layout
+
+The data partitions deliberately keep their original offsets, so growing the app slots does not disturb stored WiFi credentials or jobs.
 
 ## Code style
 

@@ -6,6 +6,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,6 +363,73 @@ static void cmd_runjob (int64_t chat_id, const char *args)
     snprintf(reply, sizeof(reply), "Running job #%d: %s", id, cmd);
     telegram_bot_send_message(chat_id, reply);
     telegram_bot_dispatch_cmd(cmd);
+}
+
+/* ── default jobs ─────────────────────────────────────────────────────── */
+
+/* Seeding is remembered per group so that deleting a seeded job sticks across
+   reboots — re-adding it on every boot would make /deletejob useless. */
+static bool seed_group_done (const char *group)
+{
+    char key[16];
+    snprintf(key, sizeof(key), "seed_%.9s", group);
+
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+        return true; /* fail closed: never seed if we cannot record having done so */
+
+    uint8_t done = 0;
+    bool already = (nvs_get_u8(h, key, &done) == ESP_OK && done);
+    if (!already)
+    {
+        nvs_set_u8(h, key, 1);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    return already;
+}
+
+int timed_jobs_seed_once (const char *group, const timed_job_seed_t *seeds, int n)
+{
+    if (!group || !seeds || n <= 0)
+        return 0;
+
+    if (seed_group_done(group))
+    {
+        ESP_LOGI(TAG, "Seed group '%s' already applied", group);
+        return 0;
+    }
+
+    int added = 0;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+
+    for (int i = 0; i < n && s_job_count < MAX_JOBS; i++)
+    {
+        int hour, minute;
+        if (sscanf(seeds[i].time_hhmm, "%d:%d", &hour, &minute) != 2 || hour < 0 || hour > 23 ||
+            minute < 0 || minute > 59)
+        {
+            ESP_LOGW(TAG, "Bad seed time '%s' for %s", seeds[i].time_hhmm, seeds[i].command);
+            continue;
+        }
+
+        timed_job_t *job = &s_jobs[s_job_count];
+        job->id = s_next_id++;
+        job->hour = (uint8_t)hour;
+        job->minute = (uint8_t)minute;
+        job->days = parse_days(seeds[i].days);
+        strlcpy(job->command, seeds[i].command, CMD_LEN);
+        s_job_count++;
+        added++;
+
+        ESP_LOGI(TAG, "Seeded job #%d: %02d:%02d %s", job->id, hour, minute, job->command);
+    }
+
+    if (added)
+        save_jobs();
+    xSemaphoreGive(s_mutex);
+
+    return added;
 }
 
 /* ── public read API ──────────────────────────────────────────────────── */

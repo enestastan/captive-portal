@@ -10,8 +10,12 @@ menu "Telegram Bot"
         string "Authorized chat ID"
         default ""
         help
-            Only messages from this chat ID are processed.
-            Find yours by messaging @userinfobot on Telegram.
+            Only messages from this chat ID are processed, and it is where
+            notifications and scheduled jobs post. Find a personal ID via
+            @userinfobot; group IDs are negative (e.g. -1002721128661).
+
+            Note this authorizes a *chat*, not a person: in a group, every
+            member can run every command.
 
     config TELEGRAM_POLL_TIMEOUT
         int "Long-poll timeout (seconds)"
@@ -24,5 +28,96 @@ menu "Telegram Bot"
         help
             Used for timed-job scheduling.
             Examples: UTC-0, CET-1CEST, EET-2EEST, TRT-3
+
+endmenu
+
+menu "Google Sheets"
+
+    config GOOGLE_SA_CLIENT_EMAIL
+        string "Service account e-mail"
+        default ""
+        help
+            The client_email field of the service-account JSON key.
+            The spreadsheet must be shared with this address — as an Editor
+            if /settarget and /updategold are to work, Viewer is enough for
+            read-only commands.
+
+    config GOOGLE_SA_SCOPE
+        string "OAuth scope"
+        default "https://www.googleapis.com/auth/spreadsheets"
+        help
+            Use .../auth/spreadsheets.readonly to forbid all writes.
+
+    config GOOGLE_SPREADSHEET_ID
+        string "Spreadsheet ID"
+        default ""
+        help
+            The long ID from the spreadsheet URL:
+            docs.google.com/spreadsheets/d/<ID>/edit
+
+endmenu
+
+menu "Budget"
+
+    config BUDGET_SHEET
+        string "Main budget sheet name"
+        default "Kredi Kartları"
+
+    config BUDGET_LAST_ROW
+        int "Last row scanned for the month date"
+        default 61
+        range 2 1000
+        help
+            Column A of the budget sheet is scanned from row 2 to this row to
+            find the row dated one month ahead.
+
+    config BUDGET_COL_REMAINING
+        string "Header of the remaining-money column"
+        default "Kalan Para"
+
+    config BUDGET_COL_TARGET
+        string "Header of the remaining-target column"
+        default "Kalan Hedefi"
+
+    config BUDGET_CELL_PER_DAY
+        string "Cell holding the daily limit"
+        default "W2"
+
+    config BUDGET_CELL_DAYS_LEFT
+        string "Cell holding the remaining day count"
+        default "W3"
+
+    config BUDGET_SUMMARY_TIME
+        string "Daily budget summary time (HH:MM)"
+        default "09:00"
+
+    config INVEST_SHEET
+        string "Investment sheet name"
+        default "Yatırım"
+
+    config INVEST_CELL_GOLD
+        string "Cell for the gram gold price"
+        default "I1"
+
+    config INVEST_CELL_EUR
+        string "Cell for the EUR rate"
+        default "I2"
+
+    config METALPRICE_API_KEY
+        string "metalpriceapi.com API key"
+        default ""
+        help
+            Leave empty to disable /updategold.
+
+    config GOLD_MARGIN_TRY
+        int "Gold buy/sell spread subtracted per gram (TRY)"
+        default 80
+        help
+            The gram price is written as (TRY per ounce / 31.1034768) minus
+            this, to reflect the bank's buy/sell margin.
+
+    config GOLD_UPDATE_TIME
+        string "Daily gold rate update time (HH:MM)"
+        default "08:00"
 
 endmenu
