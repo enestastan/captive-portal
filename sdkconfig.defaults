@@ -1,3 +1,7 @@
+# target — pinned here rather than left only in the generated sdkconfig, which
+# is gitignored: deleting it otherwise silently falls back to the esp32 default
+CONFIG_IDF_TARGET="esp32c6"
+
 # HTTPS / TLS — needed for Telegram Bot API
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
@@ -9,6 +13,20 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 # is trusted. This makes it also accept the final certificate as a root.
 # Costs ~700 bytes of heap.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+
+# mbedTLS dynamic record buffers (Espressif patch). Without this, every
+# mbedtls_ssl_setup() demands one contiguous CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN
+# (16 KB) block and holds it for the whole session — including the 30 s idle
+# stretch of each Telegram long poll. After ~4 h of allocate/free churn the heap
+# fragments to where no 16 KB run exists and every TLS handshake fails with
+# PSA_ERROR_INSUFFICIENT_MEMORY (-0x008D), with ~88 KB still free overall.
+# Dynamic buffers allocate the record buffers only while a record is in flight
+# and shrink the RX buffer to the negotiated size after the handshake.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+
+# Not enabled on purpose: CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT. The Telegram poll
+# client is long-lived and re-handshakes whenever keep-alive lapses, so it needs
+# the CA bundle to stay resident.
 
 # flash — the module carries a 16 MB chip (GD25Q128, detected via esptool flash_id)
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

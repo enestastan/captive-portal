@@ -1,8 +1,11 @@
 #include "telegram_bot.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -10,23 +13,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TAG           "telegram"
-#define MAX_COMMANDS  32
-#define MAX_CALLBACKS 8
-#define RESP_BUF_CAP  4096
+#define TAG             "telegram"
+#define MAX_COMMANDS    32
+#define MAX_CALLBACKS   8
+#define RESP_BUF_CAP    4096
 #define STARTUP_MSG_CAP 512
-#define API_URL_FMT   "https://api.telegram.org/bot%s/%s"
-#define NVS_NS        "telegram"
-#define NVS_KEY_OFF   "offset"
+#define API_URL_FMT     "https://api.telegram.org/bot%s/%s"
+#define NVS_NS          "telegram"
+#define NVS_KEY_OFF     "offset"
+#define NVS_KEY_SILENT  "silentboot"
+
+/* Retry pacing and the self-heal threshold for the poll loop. Heap
+   fragmentation is not recoverable in place — once no contiguous block large
+   enough for a TLS session is left, every retry fails identically forever — so
+   a reboot is the only exit. The threshold is deliberately long (~15 min of
+   uninterrupted failure) to keep this from firing on ordinary network blips. */
+#define POLL_RETRY_MS     5000
+#define POLL_FAIL_REBOOT  180
+#define POLL_FAIL_RECYCLE 12 /* rebuild the client every Nth failure */
 
 /* Outbound message queue. Notification-style sends (send_message/send_default)
    are invoked from arbitrary task contexts — the MQTT broker client task, the
    esp_timer task, etc. — whose stacks are far too small for a TLS handshake
    (~8-10 KB). Enqueue the text and let one dedicated sender task with an
    adequate stack own all the HTTPS. */
-#define OUTBOX_DEPTH       16
-#define SENDER_STACK       10240
-#define OUTBOX_TEXT_CAP    1024
+#define OUTBOX_DEPTH    16
+#define SENDER_STACK    10240
+#define OUTBOX_TEXT_CAP 1024
 
 typedef struct
 {
@@ -90,8 +103,46 @@ static esp_err_t http_event_cb (esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
-/* Call a Telegram Bot API method.  Returns parsed JSON (caller must
-   cJSON_Delete) or NULL on error.  |body| non-NULL → POST with JSON. */
+/* Execute a request already prepared on |client| and parse the collected body.
+   The handle is left open on success so keep-alive can carry the next request;
+   on a transport error the socket is closed so the next attempt redials.
+   Returns parsed JSON (caller must cJSON_Delete) or NULL. */
+static cJSON *api_run (esp_http_client_handle_t client, resp_buf_t *resp, const char *method)
+{
+    resp->len = 0;
+    resp->buf[0] = '\0';
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = esp_http_client_get_status_code(client);
+
+    if (err != ESP_OK)
+    {
+        /* Report both numbers: a healthy total with a small largest block is
+           fragmentation, both small is a leak. They fail identically otherwise. */
+        ESP_LOGE(TAG,
+                 "HTTP %s err 0x%x (status=%d, free=%u largest=%u, body=%.120s)",
+                 method,
+                 err,
+                 status,
+                 (unsigned)esp_get_free_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                 resp->buf);
+        esp_http_client_close(client);
+        return NULL;
+    }
+    if (status != 200)
+    {
+        ESP_LOGE(TAG, "API %s status %d: %.120s", method, status, resp->buf);
+        return NULL;
+    }
+
+    return cJSON_Parse(resp->buf);
+}
+
+/* Call a Telegram Bot API method on a throwaway client.  Returns parsed JSON
+   (caller must cJSON_Delete) or NULL on error.  |body| non-NULL → POST with
+   JSON.  Used by the send/edit/delete paths, which run a few times a day; the
+   30 s poll loop has its own persistent client (see poll_client_ensure). */
 static cJSON *api_call (const char *method, const char *body, int timeout_ms)
 {
     char url[320];
@@ -125,26 +176,62 @@ static cJSON *api_call (const char *method, const char *body, int timeout_ms)
         esp_http_client_set_post_field(client, body, strlen(body));
     }
 
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
+    cJSON *json = api_run(client, &resp, method);
     esp_http_client_cleanup(client);
-
-    if (err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "HTTP %s err 0x%x (status=%d, body=%.120s)", method, err, status, buf);
-        free(buf);
-        return NULL;
-    }
-    if (status != 200)
-    {
-        ESP_LOGE(TAG, "API %s status %d: %.120s", method, status, buf);
-        free(buf);
-        return NULL;
-    }
-
-    cJSON *json = cJSON_Parse(buf);
     free(buf);
     return json;
+}
+
+/* ── persistent poll client ───────────────────────────────────────────────
+   getUpdates runs ~2,900 times a day. Building a client per iteration meant
+   the same number of mbedtls_ssl_setup() calls, each demanding a contiguous
+   16 KB record buffer — the largest allocation this firmware makes, and the
+   one that grinds the heap into unusable slivers. One long-lived keep-alive
+   handle takes those buffers once, at boot, while the heap is still clean.
+   Owned exclusively by poll_task, so the shared resp_buf_t needs no lock. */
+
+static esp_http_client_handle_t s_poll_client = NULL;
+static resp_buf_t s_poll_resp = {0};
+
+static void poll_client_destroy (void)
+{
+    if (s_poll_client)
+    {
+        esp_http_client_cleanup(s_poll_client);
+        s_poll_client = NULL;
+    }
+}
+
+static bool poll_client_ensure (int timeout_ms)
+{
+    if (s_poll_client)
+        return true;
+
+    if (!s_poll_resp.buf)
+    {
+        s_poll_resp.buf = calloc(1, RESP_BUF_CAP);
+        if (!s_poll_resp.buf)
+            return false;
+        s_poll_resp.cap = RESP_BUF_CAP;
+    }
+
+    /* Placeholder URL — poll_task rewrites it with the live offset each pass.
+       esp_http_client_init() only needs a parseable one to fix the host. */
+    char url[320];
+    snprintf(url, sizeof(url), API_URL_FMT, CONFIG_TELEGRAM_BOT_TOKEN, "getUpdates");
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = timeout_ms,
+        .event_handler = http_event_cb,
+        .user_data = &s_poll_resp,
+        .buffer_size = 2048,
+        .buffer_size_tx = 1024,
+        .keep_alive_enable = true,
+    };
+    s_poll_client = esp_http_client_init(&cfg);
+    return s_poll_client != NULL;
 }
 
 /* ── command dispatch ─────────────────────────────────────────────────── */
@@ -236,12 +323,64 @@ static void save_offset (int64_t offset)
     nvs_close(h);
 }
 
+/* ── self-heal reboot ─────────────────────────────────────────────────────
+   A reboot is the only way out of a fragmented heap, but it should be rare and
+   quiet: the boot status message is a signal that something happened, and a
+   self-heal restart would drown it in noise. Leave a one-shot NVS flag so the
+   next boot suppresses that message; an ordinary power cycle or /reboot still
+   reports as usual. */
+
+static bool take_silent_boot_flag (void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+        return false;
+
+    uint8_t silent = 0;
+    nvs_get_u8(h, NVS_KEY_SILENT, &silent); /* stays 0 if key absent */
+    if (silent)
+    {
+        nvs_erase_key(h, NVS_KEY_SILENT);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    return silent != 0;
+}
+
+static void self_heal_restart (void)
+{
+    ESP_LOGE(TAG,
+             "getUpdates failed %d times consecutively (free=%u largest=%u) — restarting",
+             POLL_FAIL_REBOOT,
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_set_u8(h, NVS_KEY_SILENT, 1);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    esp_restart();
+}
+
+/* Don't reboot over a dead uplink — restarting fixes nothing while the router
+   is down, and it would turn every outage longer than the threshold into a
+   reboot loop. Only a station that is associated yet still cannot reach
+   Telegram points at the local heap. */
+static bool wifi_is_associated (void)
+{
+    wifi_ap_record_t ap;
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+}
+
 /* ── long-polling task ────────────────────────────────────────────────── */
 
 static void poll_task (void *arg)
 {
     int64_t offset = load_offset();
-    char method[256];
+    char url[320];
     const int poll_s = CONFIG_TELEGRAM_POLL_TIMEOUT;
     const int http_timeout = (poll_s + 5) * 1000;
 
@@ -251,32 +390,51 @@ static void poll_task (void *arg)
        owns the TLS handshake that app_main's stack could not accommodate */
     if (s_startup_msg[0] != '\0')
     {
-        telegram_bot_send_default(s_startup_msg);
+        if (take_silent_boot_flag())
+            ESP_LOGI(TAG, "Self-heal restart — suppressing the boot status message");
+        else
+            telegram_bot_send_default(s_startup_msg);
         s_startup_msg[0] = '\0';
     }
 
+    int fails = 0;
+
     while (1)
     {
-        snprintf(method,
-                 sizeof(method),
-                 "getUpdates?offset=%lld&timeout=%d&limit=5",
+        if (!poll_client_ensure(http_timeout))
+        {
+            ESP_LOGE(TAG, "Cannot build poll client — out of heap");
+            vTaskDelay(pdMS_TO_TICKS(POLL_RETRY_MS));
+            continue;
+        }
+
+        snprintf(url,
+                 sizeof(url),
+                 API_URL_FMT "?offset=%lld&timeout=%d&limit=5",
+                 CONFIG_TELEGRAM_BOT_TOKEN,
+                 "getUpdates",
                  offset,
                  poll_s);
+        esp_http_client_set_url(s_poll_client, url);
 
-        cJSON *resp = api_call(method, NULL, http_timeout);
-        if (!resp)
+        cJSON *resp = api_run(s_poll_client, &s_poll_resp, "getUpdates");
+        if (!resp || !cJSON_IsTrue(cJSON_GetObjectItem(resp, "ok")))
         {
-            vTaskDelay(pdMS_TO_TICKS(5000));
+            if (resp)
+            {
+                ESP_LOGW(TAG, "getUpdates ok=false");
+                cJSON_Delete(resp);
+            }
+
+            if (++fails % POLL_FAIL_RECYCLE == 0)
+                poll_client_destroy(); /* shed any wedged transport state */
+            if (fails >= POLL_FAIL_REBOOT && wifi_is_associated())
+                self_heal_restart();
+
+            vTaskDelay(pdMS_TO_TICKS(POLL_RETRY_MS));
             continue;
         }
-
-        if (!cJSON_IsTrue(cJSON_GetObjectItem(resp, "ok")))
-        {
-            ESP_LOGW(TAG, "getUpdates ok=false");
-            cJSON_Delete(resp);
-            vTaskDelay(pdMS_TO_TICKS(5000));
-            continue;
-        }
+        fails = 0;
 
         cJSON *result = cJSON_GetObjectItem(resp, "result");
         cJSON *update;
