@@ -21,7 +21,6 @@
 #define API_URL_FMT     "https://api.telegram.org/bot%s/%s"
 #define NVS_NS          "telegram"
 #define NVS_KEY_OFF     "offset"
-#define NVS_KEY_SILENT  "silentboot"
 
 /* Retry pacing and the self-heal threshold for the poll loop. Heap
    fragmentation is not recoverable in place — once no contiguous block large
@@ -324,29 +323,7 @@ static void save_offset (int64_t offset)
 }
 
 /* ── self-heal reboot ─────────────────────────────────────────────────────
-   A reboot is the only way out of a fragmented heap, but it should be rare and
-   quiet: the boot status message is a signal that something happened, and a
-   self-heal restart would drown it in noise. Leave a one-shot NVS flag so the
-   next boot suppresses that message; an ordinary power cycle or /reboot still
-   reports as usual. */
-
-static bool take_silent_boot_flag (void)
-{
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
-        return false;
-
-    uint8_t silent = 0;
-    nvs_get_u8(h, NVS_KEY_SILENT, &silent); /* stays 0 if key absent */
-    if (silent)
-    {
-        nvs_erase_key(h, NVS_KEY_SILENT);
-        nvs_commit(h);
-    }
-    nvs_close(h);
-    return silent != 0;
-}
-
+A reboot is the only way out of a fragmented heap, but it should be rare. */
 static void self_heal_restart (void)
 {
     ESP_LOGE(TAG,
@@ -354,14 +331,6 @@ static void self_heal_restart (void)
              POLL_FAIL_REBOOT,
              (unsigned)esp_get_free_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK)
-    {
-        nvs_set_u8(h, NVS_KEY_SILENT, 1);
-        nvs_commit(h);
-        nvs_close(h);
-    }
     esp_restart();
 }
 
@@ -390,10 +359,7 @@ static void poll_task (void *arg)
        owns the TLS handshake that app_main's stack could not accommodate */
     if (s_startup_msg[0] != '\0')
     {
-        if (take_silent_boot_flag())
-            ESP_LOGI(TAG, "Self-heal restart — suppressing the boot status message");
-        else
-            telegram_bot_send_default(s_startup_msg);
+        telegram_bot_send_default(s_startup_msg);
         s_startup_msg[0] = '\0';
     }
 
@@ -427,7 +393,10 @@ static void poll_task (void *arg)
             }
 
             if (++fails % POLL_FAIL_RECYCLE == 0)
+            {
                 poll_client_destroy(); /* shed any wedged transport state */
+            }
+
             if (fails >= POLL_FAIL_REBOOT && wifi_is_associated())
                 self_heal_restart();
 
