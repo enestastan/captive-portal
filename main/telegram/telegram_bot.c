@@ -119,9 +119,9 @@ static cJSON *api_run (esp_http_client_handle_t client, resp_buf_t *resp, const 
         /* Report both numbers: a healthy total with a small largest block is
            fragmentation, both small is a leak. They fail identically otherwise. */
         ESP_LOGE(TAG,
-                 "HTTP %s err 0x%x (status=%d, free=%u largest=%u, body=%.120s)",
+                 "HTTP %s err %s (status=%d, free=%u largest=%u, body=%.120s)",
                  method,
-                 err,
+                 esp_err_to_name(err),
                  status,
                  (unsigned)esp_get_free_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
