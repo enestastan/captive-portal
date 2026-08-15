@@ -27,6 +27,18 @@ CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 # Not enabled on purpose: CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT. The Telegram poll
 # client is long-lived and re-handshakes whenever keep-alive lapses, so it needs
 # the CA bundle to stay resident.
+#
+# Kept on, but it is a trade rather than a win: dynamic buffers stop the poll
+# client squatting 16 KB across each idle long poll, at the cost of cycling
+# multi-KB blocks on every record. If the periodic "heap[poll]" telemetry shows
+# total_free flat while largest_free_block decays over a day, that churn is the
+# dominant cost — try =n and compare, since ~200 KB free at boot can afford the
+# static buffers.
+
+# Long-poll window. Shorter than the old 30 s: the HTTP socket timeout is this
+# plus 10 s, so it also bounds how long a NAT can sit on an idle connection
+# before dropping it out from under us.
+CONFIG_TELEGRAM_POLL_TIMEOUT=20
 
 # flash — the module carries a 16 MB chip (GD25Q128, detected via esptool flash_id)
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

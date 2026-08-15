@@ -19,8 +19,15 @@ menu "Telegram Bot"
 
     config TELEGRAM_POLL_TIMEOUT
         int "Long-poll timeout (seconds)"
-        default 30
+        default 20
         range 5 60
+        help
+            How long Telegram holds getUpdates open with nothing to report.
+            The HTTP socket timeout is this plus 10 s, so shorter values also
+            shorten the silent window in which a home router or carrier NAT can
+            quietly drop the connection — the usual source of the
+            ESP_ERR_HTTP_FETCH_HEADER / ECONNABORTED failures. Longer values
+            mean fewer requests but more exposure.
 
     config TIMEZONE
         string "POSIX timezone string"

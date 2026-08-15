@@ -5,6 +5,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -22,14 +23,39 @@
 #define NVS_NS          "telegram"
 #define NVS_KEY_OFF     "offset"
 
-/* Retry pacing and the self-heal threshold for the poll loop. Heap
-   fragmentation is not recoverable in place — once no contiguous block large
-   enough for a TLS session is left, every retry fails identically forever — so
-   a reboot is the only exit. The threshold is deliberately long (~15 min of
-   uninterrupted failure) to keep this from firing on ordinary network blips. */
-#define POLL_RETRY_MS     5000
-#define POLL_FAIL_REBOOT  180
-#define POLL_FAIL_RECYCLE 12 /* rebuild the client every Nth failure */
+/* Recovery ladder for the poll loop, measured as *time since the last
+   successful getUpdates* rather than a raw failure count. An expired long poll
+   and a socket torn down mid-response are routine events, not errors; counting
+   them meant a rough patch of connectivity could march a perfectly healthy
+   device all the way to a reboot. Only a genuine stall — nothing succeeded for
+   minutes on end — escalates.
+
+     ≥ POLL_STALL_RECYCLE_MS  rebuild the client handle once, to shed wedged
+                              transport state
+     ≥ POLL_STALL_REBOOT_MS   restart, but only while the station is still
+                              associated: heap exhaustion is not recoverable in
+                              place, whereas a dead uplink is not fixed by
+                              rebooting and would turn every outage into a
+                              reboot loop. */
+#define POLL_RETRY_MS         5000
+#define POLL_STALL_RECYCLE_MS (2 * 60 * 1000)
+#define POLL_STALL_REBOOT_MS  (15 * 60 * 1000)
+
+/* Heap telemetry. One line every N polls (~8 min at a 30 s poll) is enough to
+   tell a leak from fragmentation over a multi-day run: total_free trending down
+   is a leak, total_free flat with largest_free_block shrinking and free_blocks
+   climbing is fragmentation. */
+#define HEAP_REPORT_EVERY 16
+
+/* Below this, a TLS handshake can no longer be attempted and the device is
+   effectively unreachable — a silent lockout. Restart deliberately instead:
+   not a fix, but it converts an indefinite outage into a bounded one. */
+#define HEAP_FLOOR_BYTES 24576
+
+/* A send needs one contiguous block for the TLS record buffers. Below this we
+   expect the handshake to fail, so pace the retry rather than hammering. */
+#define SEND_MIN_BLOCK 20480
+#define SEND_RETRY_MS  5000
 
 /* Outbound message queue. Notification-style sends (send_message/send_default)
    are invoked from arbitrary task contexts — the MQTT broker client task, the
@@ -102,9 +128,36 @@ static esp_err_t http_event_cb (esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
+/* Log free heap alongside the largest free block and the block count. The three
+   together separate the two failure modes that otherwise look identical: total
+   falling is a leak, total flat with largest shrinking is fragmentation. */
+static void log_heap (const char *why)
+{
+    multi_heap_info_t info;
+    heap_caps_get_info(&info, MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG,
+             "heap[%s] free=%u largest=%u blocks=%u minfree=%u",
+             why,
+             (unsigned)info.total_free_bytes,
+             (unsigned)info.largest_free_block,
+             (unsigned)info.free_blocks,
+             (unsigned)info.minimum_free_bytes);
+}
+
+/* Ordinary transport events, not faults: the long poll expired with nothing to
+   report (EAGAIN), or lwIP tore the connection down while the response headers
+   were still arriving (FETCH_HEADER / CONNECTION_CLOSED — ECONNABORTED after
+   unanswered keepalive probes). Both mean "reconnect and try again"; logging
+   them at ERROR buried the failures that actually matter. */
+static bool is_benign_transport_err (esp_err_t err)
+{
+    return err == ESP_ERR_HTTP_EAGAIN || err == ESP_ERR_HTTP_FETCH_HEADER ||
+           err == ESP_ERR_HTTP_CONNECTION_CLOSED;
+}
+
 /* Execute a request already prepared on |client| and parse the collected body.
    The handle is left open on success so keep-alive can carry the next request;
-   on a transport error the socket is closed so the next attempt redials.
+   on any failure the socket is closed so the next attempt redials.
    Returns parsed JSON (caller must cJSON_Delete) or NULL. */
 static cJSON *api_run (esp_http_client_handle_t client, resp_buf_t *resp, const char *method)
 {
@@ -116,22 +169,31 @@ static cJSON *api_run (esp_http_client_handle_t client, resp_buf_t *resp, const 
 
     if (err != ESP_OK)
     {
-        /* Report both numbers: a healthy total with a small largest block is
-           fragmentation, both small is a leak. They fail identically otherwise. */
-        ESP_LOGE(TAG,
-                 "HTTP %s err %s (status=%d, free=%u largest=%u, body=%.120s)",
-                 method,
-                 esp_err_to_name(err),
-                 status,
-                 (unsigned)esp_get_free_heap_size(),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-                 resp->buf);
+        if (is_benign_transport_err(err))
+        {
+            ESP_LOGD(TAG, "%s dropped (%s), reconnecting", method, esp_err_to_name(err));
+        }
+        else
+        {
+            ESP_LOGE(TAG,
+                     "HTTP %s err %s (status=%d, free=%u largest=%u, body=%.120s)",
+                     method,
+                     esp_err_to_name(err),
+                     status,
+                     (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                     resp->buf);
+        }
         esp_http_client_close(client);
         return NULL;
     }
     if (status != 200)
     {
+        /* Telegram puts error_code/description in the body of its 4xx replies,
+           so the truncated body is the diagnosis: 401 bad token, 409 a second
+           poller or a webhook still registered, 429 rate limit + retry_after. */
         ESP_LOGE(TAG, "API %s status %d: %.120s", method, status, resp->buf);
+        esp_http_client_close(client);
         return NULL;
     }
 
@@ -228,6 +290,13 @@ static bool poll_client_ensure (int timeout_ms)
         .buffer_size = 2048,
         .buffer_size_tx = 1024,
         .keep_alive_enable = true,
+        /* IDF's 5 s/5 s/3 defaults give up ~15 s into a connection that is
+           merely slow, which is how a long poll spends most of its life. At
+           10 s/10 s/3 a genuinely dead peer is still detected within ~30 s,
+           well inside the request timeout. */
+        .keep_alive_idle = 10,
+        .keep_alive_interval = 10,
+        .keep_alive_count = 3,
     };
     s_poll_client = esp_http_client_init(&cfg);
     return s_poll_client != NULL;
@@ -323,14 +392,12 @@ static void save_offset (int64_t offset)
 }
 
 /* ── self-heal reboot ─────────────────────────────────────────────────────
-A reboot is the only way out of a fragmented heap, but it should be rare. */
-static void self_heal_restart (void)
+A reboot is the only way out of an exhausted or fragmented heap, but it should
+be rare — see the POLL_STALL_* comment for what has to be true first. */
+static void self_heal_restart (const char *why)
 {
-    ESP_LOGE(TAG,
-             "getUpdates failed %d times consecutively (free=%u largest=%u) — restarting",
-             POLL_FAIL_REBOOT,
-             (unsigned)esp_get_free_heap_size(),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    log_heap("restart");
+    ESP_LOGE(TAG, "self-heal restart: %s", why);
     esp_restart();
 }
 
@@ -351,7 +418,9 @@ static void poll_task (void *arg)
     int64_t offset = load_offset();
     char url[320];
     const int poll_s = CONFIG_TELEGRAM_POLL_TIMEOUT;
-    const int http_timeout = (poll_s + 5) * 1000;
+    /* ≥10 s of margin over the server-side long poll. At +5 s a reply that
+       Telegram merely sent late raced the socket timeout and was thrown away. */
+    const int http_timeout = (poll_s + 10) * 1000;
 
     ESP_LOGI(TAG, "Long-polling started (timeout=%ds)", poll_s);
 
@@ -363,10 +432,20 @@ static void poll_task (void *arg)
         s_startup_msg[0] = '\0';
     }
 
-    int fails = 0;
+    int64_t last_ok_us = esp_timer_get_time();
+    bool recycled = false;
+    unsigned polls = 0;
+
+    log_heap("boot");
 
     while (1)
     {
+        /* Checked every pass, success or failure: once the heap is this low the
+           device can neither send nor handshake, so it is unreachable and only
+           looks alive. Restart rather than sit there. */
+        if (esp_get_free_heap_size() < HEAP_FLOOR_BYTES)
+            self_heal_restart("free heap below floor");
+
         if (!poll_client_ensure(http_timeout))
         {
             ESP_LOGE(TAG, "Cannot build poll client — out of heap");
@@ -384,41 +463,69 @@ static void poll_task (void *arg)
         esp_http_client_set_url(s_poll_client, url);
 
         cJSON *resp = api_run(s_poll_client, &s_poll_resp, "getUpdates");
-        if (!resp || !cJSON_IsTrue(cJSON_GetObjectItem(resp, "ok")))
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(resp, "ok")))
         {
+            /* resp == NULL is the common case (transport), and api_run has
+               already logged it at the right level and closed the socket. A
+               parsed ok=false is the rare one and the one worth naming. */
             if (resp)
             {
-                ESP_LOGW(TAG, "getUpdates ok=false");
+                cJSON *code = cJSON_GetObjectItem(resp, "error_code");
+                cJSON *desc = cJSON_GetObjectItem(resp, "description");
+                ESP_LOGW(TAG,
+                         "getUpdates ok=false: %d %s",
+                         cJSON_IsNumber(code) ? code->valueint : 0,
+                         cJSON_IsString(desc) ? desc->valuestring : "(no description)");
                 cJSON_Delete(resp);
             }
 
-            if (++fails % POLL_FAIL_RECYCLE == 0)
+            /* |offset| is deliberately not advanced on any of these paths, or
+               the updates Telegram was about to redeliver would be lost. */
+            int64_t stall_ms = (esp_timer_get_time() - last_ok_us) / 1000;
+            if (!recycled && stall_ms >= POLL_STALL_RECYCLE_MS)
             {
+                ESP_LOGW(TAG, "no poll succeeded for %llds — rebuilding client", stall_ms / 1000);
+                log_heap("stall");
                 poll_client_destroy(); /* shed any wedged transport state */
+                recycled = true;
             }
-
-            if (fails >= POLL_FAIL_REBOOT && wifi_is_associated())
-                self_heal_restart();
+            if (stall_ms >= POLL_STALL_REBOOT_MS && wifi_is_associated())
+                self_heal_restart("no successful poll for 15 min while associated");
 
             vTaskDelay(pdMS_TO_TICKS(POLL_RETRY_MS));
             continue;
         }
-        fails = 0;
+        last_ok_us = esp_timer_get_time();
+        recycled = false;
+        if (++polls % HEAP_REPORT_EVERY == 0)
+            log_heap("poll");
 
         cJSON *result = cJSON_GetObjectItem(resp, "result");
         cJSON *update;
+
+        /* Commit the offset for the whole batch up front, in one flash write.
+           Two properties this ordering buys, both of which the previous
+           per-update save inside the dispatch loop got only half right:
+             - one nvs_commit() per poll instead of up to |limit|, which matters
+               for flash endurance on a device meant to run for months;
+             - the offset is durable *before* any handler runs, so a command
+               that reboots (/reboot, /resetwifi) is not redelivered and does
+               not turn into a reboot loop. */
+        int64_t new_offset = offset;
         cJSON_ArrayForEach(update, result)
         {
             cJSON *uid = cJSON_GetObjectItem(update, "update_id");
-            if (uid)
-            {
-                int64_t id = (int64_t)uid->valuedouble;
-                if (id >= offset)
-                {
-                    offset = id + 1;
-                    save_offset(offset);
-                }
-            }
+            if (cJSON_IsNumber(uid) && (int64_t)uid->valuedouble >= new_offset)
+                new_offset = (int64_t)uid->valuedouble + 1;
+        }
+        if (new_offset != offset)
+        {
+            offset = new_offset;
+            save_offset(offset);
+        }
+
+        cJSON_ArrayForEach(update, result)
+        {
 
             /* ── text message ─────────────────────────────────────────── */
             cJSON *msg = cJSON_GetObjectItem(update, "message");
@@ -426,9 +533,13 @@ static void poll_task (void *arg)
             {
                 cJSON *chat = cJSON_GetObjectItem(msg, "chat");
                 cJSON *text = cJSON_GetObjectItem(msg, "text");
-                if (chat && text)
+                /* Every field is checked for type, not just presence: a
+                   truncated or malformed response reaches this code too, and
+                   ->valuestring / ->valuedouble on the wrong node is a crash. */
+                cJSON *chat_id_j = cJSON_GetObjectItem(chat, "id");
+                if (cJSON_IsString(text) && cJSON_IsNumber(chat_id_j))
                 {
-                    int64_t chat_id = (int64_t)cJSON_GetObjectItem(chat, "id")->valuedouble;
+                    int64_t chat_id = (int64_t)chat_id_j->valuedouble;
                     if (s_chat_id != 0 && chat_id != s_chat_id)
                     {
                         ESP_LOGW(TAG, "Ignored chat %lld (authorised: %lld)", chat_id, s_chat_id);
@@ -473,14 +584,14 @@ static void poll_task (void *arg)
                 cJSON *cbq_id = cJSON_GetObjectItem(cbq, "id");
                 cJSON *cbq_data = cJSON_GetObjectItem(cbq, "data");
                 cJSON *cbq_msg = cJSON_GetObjectItem(cbq, "message");
-                if (cbq_id && cbq_data && cbq_msg)
+                if (cJSON_IsString(cbq_id) && cJSON_IsString(cbq_data) && cbq_msg)
                 {
-                    cJSON *cbq_chat = cJSON_GetObjectItem(cbq_msg, "chat");
+                    cJSON *cbq_chat_id = cJSON_GetObjectItem(
+                        cJSON_GetObjectItem(cbq_msg, "chat"), "id");
                     cJSON *cbq_mid = cJSON_GetObjectItem(cbq_msg, "message_id");
-                    if (cbq_chat && cbq_mid)
+                    if (cJSON_IsNumber(cbq_chat_id) && cJSON_IsNumber(cbq_mid))
                     {
-                        int64_t cb_chat_id =
-                            (int64_t)cJSON_GetObjectItem(cbq_chat, "id")->valuedouble;
+                        int64_t cb_chat_id = (int64_t)cbq_chat_id->valuedouble;
                         int64_t cb_msg_id = (int64_t)cbq_mid->valuedouble;
                         if (s_chat_id != 0 && cb_chat_id != s_chat_id)
                         {
@@ -562,8 +673,9 @@ void telegram_bot_register_callback (const char *prefix, bot_callback_handler_t 
 }
 
 /* Perform the actual sendMessage HTTPS call. Runs only on the sender task
-   (or the poll task), both of which have enough stack for the TLS handshake. */
-static void send_message_sync (int64_t chat_id, const char *text)
+   (or the poll task), both of which have enough stack for the TLS handshake.
+   Returns false if the API call did not come back with a parseable reply. */
+static bool send_message_sync (int64_t chat_id, const char *text)
 {
     cJSON *body = cJSON_CreateObject();
     cJSON_AddNumberToObject(body, "chat_id", (double)chat_id);
@@ -573,24 +685,55 @@ static void send_message_sync (int64_t chat_id, const char *text)
     cJSON_Delete(body);
 
     cJSON *resp = api_call("sendMessage", json, 10000);
-    if (resp)
-        cJSON_Delete(resp);
     free(json);
+    if (!resp)
+        return false;
+
+    cJSON_Delete(resp);
+    return true;
 }
 
-/* Drains the outbox, performing each TLS send on its own generous stack. */
+/* Drains the outbox, performing each TLS send on its own generous stack.
+
+   Unlike the poll client, a send always opens a fresh connection, so it needs a
+   contiguous block for the TLS record buffers — which makes it the first thing
+   to fail as the heap tightens, and losing sends means losing remote control of
+   the device. Retry once, after a pause: if the block was simply in use by the
+   poll client's in-flight record, it will be back by then. */
+#define SEND_ATTEMPTS 2
+
 static void sender_task (void *arg)
 {
     (void)arg;
     outbox_msg_t m;
     while (1)
     {
-        if (xQueueReceive(s_outbox, &m, portMAX_DELAY) == pdTRUE)
+        if (xQueueReceive(s_outbox, &m, portMAX_DELAY) != pdTRUE)
+            continue;
+
+        for (int attempt = 1; attempt <= SEND_ATTEMPTS; attempt++)
         {
-            send_message_sync(m.chat_id, m.text);
-            free(m.text);
-            __atomic_sub_fetch(&s_outbox_pending, 1, __ATOMIC_SEQ_CST);
+            size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+            if (block < SEND_MIN_BLOCK)
+                ESP_LOGW(TAG, "send: largest free block %u — handshake may fail", (unsigned)block);
+
+            if (send_message_sync(m.chat_id, m.text))
+                break;
+
+            if (attempt < SEND_ATTEMPTS)
+            {
+                ESP_LOGW(TAG, "send failed, retrying in %d ms", SEND_RETRY_MS);
+                vTaskDelay(pdMS_TO_TICKS(SEND_RETRY_MS));
+            }
+            else
+            {
+                log_heap("send-failed");
+                ESP_LOGE(TAG, "send dropped after %d attempts", SEND_ATTEMPTS);
+            }
         }
+
+        free(m.text);
+        __atomic_sub_fetch(&s_outbox_pending, 1, __ATOMIC_SEQ_CST);
     }
 }
 

@@ -5,6 +5,7 @@
 
 #include "cJSON.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_system.h"
@@ -324,7 +325,13 @@ static const char *reset_reason_str (esp_reset_reason_t reason)
 static void build_status (char *buf, size_t cap)
 {
     int64_t up = esp_timer_get_time() / 1000000;
-    uint32_t heap = esp_get_free_heap_size();
+
+    /* All three numbers, not just the total: falling total is a leak, while a
+       healthy total with a shrinking largest block is fragmentation. They look
+       the same from the outside — every TLS handshake starts failing — so the
+       distinction has to be visible without a serial console attached. */
+    multi_heap_info_t hi;
+    heap_caps_get_info(&hi, MALLOC_CAP_8BIT);
 
     char ssid[33] = "-";
     char ip[16] = "-";
@@ -359,7 +366,7 @@ static void build_status (char *buf, size_t cap)
              cap,
              "Device Status\n"
              "Uptime: %lldh %lldm %llds\n"
-             "Free heap: %lu bytes\n"
+             "Free heap: %lu (largest %lu, min %lu)\n"
              "WiFi: %s (%d dBm)\n"
              "IP: %s\n"
              "Time: %s\n"
@@ -368,7 +375,9 @@ static void build_status (char *buf, size_t cap)
              up / 3600,
              (up % 3600) / 60,
              up % 60,
-             (unsigned long)heap,
+             (unsigned long)hi.total_free_bytes,
+             (unsigned long)hi.largest_free_block,
+             (unsigned long)hi.minimum_free_bytes,
              ssid,
              rssi,
              ip,
