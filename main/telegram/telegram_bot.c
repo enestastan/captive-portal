@@ -655,7 +655,9 @@ void telegram_bot_send_message_kb (int64_t chat_id, const char *text, const char
 
     cJSON *resp = api_call("sendMessage", json, 10000);
     if (resp)
+    {
         cJSON_Delete(resp);
+    }
     free(json);
 }
 
@@ -680,7 +682,9 @@ void telegram_bot_edit_message (int64_t chat_id,
 
     cJSON *resp = api_call("editMessageText", json, 10000);
     if (resp)
+    {
         cJSON_Delete(resp);
+    }
     free(json);
 }
 
@@ -694,7 +698,9 @@ void telegram_bot_ack_answer (const char *callback_query_id)
 
     cJSON *resp = api_call("answerCallbackQuery", json, 5000);
     if (resp)
+    {
         cJSON_Delete(resp);
+    }
     free(json);
 }
 
@@ -709,7 +715,9 @@ void telegram_bot_delete_message (int64_t chat_id, int64_t message_id)
 
     cJSON *resp = api_call("deleteMessage", json, 5000);
     if (resp)
+    {
         cJSON_Delete(resp);
+    }
     free(json);
 }
 

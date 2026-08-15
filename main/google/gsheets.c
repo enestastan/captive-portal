@@ -76,10 +76,7 @@ static esp_err_t api_request (const char *url,
 
 /* ── reading ──────────────────────────────────────────────────────────── */
 
-esp_err_t gsheets_batch_get (const char *const *ranges,
-                             int n,
-                             gsheets_render_t render,
-                             cJSON **out)
+esp_err_t gsheets_batch_get (const char *const *ranges, int n, gsheets_render_t render, cJSON **out)
 {
     if (!ranges || n <= 0 || !out)
         return ESP_ERR_INVALID_ARG;
@@ -88,7 +85,9 @@ esp_err_t gsheets_batch_get (const char *const *ranges,
     if (!url)
         return ESP_ERR_NO_MEM;
 
-    int off = snprintf(url, URL_CAP, API_BASE "/values:batchGet?valueRenderOption=%s",
+    int off = snprintf(url,
+                       URL_CAP,
+                       API_BASE "/values:batchGet?valueRenderOption=%s",
                        render == GSHEETS_FORMATTED ? "FORMATTED_VALUE" : "UNFORMATTED_VALUE");
 
     for (int i = 0; i < n; i++)
@@ -185,7 +184,9 @@ esp_err_t gsheets_batch_update (const gsheets_cell_t *cells, int n)
 
     cJSON *root = cJSON_CreateObject();
     if (!root)
+    {
         return ESP_ERR_NO_MEM;
+    }
 
     /* RAW rather than USER_ENTERED: the spreadsheet is Turkish-locale, so
        USER_ENTERED would reinterpret "1234.56" against a comma decimal
@@ -212,15 +213,19 @@ esp_err_t gsheets_batch_update (const gsheets_cell_t *cells, int n)
     char *body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!body)
+    {
         return ESP_ERR_NO_MEM;
+    }
 
     esp_err_t err = api_request(API_BASE "/values:batchUpdate", HTTP_METHOD_POST, body, NULL);
     free(body);
 
     if (err == ESP_ERR_NOT_ALLOWED)
+    {
         ESP_LOGE(TAG,
                  "Write refused — share the spreadsheet with %s as an Editor",
                  CONFIG_GOOGLE_SA_CLIENT_EMAIL);
+    }
 
     return err;
 }

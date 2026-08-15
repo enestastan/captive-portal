@@ -102,7 +102,9 @@ static void on_ring (const char *topic, const char *payload, int plen)
     telegram_bot_send_default(msg);
     ESP_LOGI(TAG, "Ring: %s door", door);
     if (j)
+    {
         cJSON_Delete(j);
+    }
 
     /* Auto-open: if the window is active and covers this addr, start answering.
        A new ring resets any in-flight sequence (single pending slot). */
@@ -233,7 +235,8 @@ void intercom_cmds_init (void)
     telegram_bot_register_command("/autoopendoor",
                                   "Auto-open rings for N min (default 60, 0=off)",
                                   cmd_auto_open);
-    telegram_bot_register_command("/testring", "Simulate a ring: <addr> [building|garden]",
+    telegram_bot_register_command("/testring",
+                                  "Simulate a ring: <addr> [building|garden]",
                                   cmd_test_ring);
     ESP_LOGI(TAG, "Intercom commands registered");
 }
